@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en" data-reader-profile="public">
 <head>
-  <script src="scripts/config.js?v=a7d1f23ec5d005a9"></script>
-  <script src="scripts/reader_publication.js?v=ad69296859f23fa5"></script>
+  <script src="scripts/config.js?v=a7e0fd3fd571b2f0"></script>
+  <script src="scripts/reader_publication.js?v=3be46e49c74b36a9"></script>
   <script src="scripts/reader_theme.js?v=f1f56fad404108da"></script>
   <script>ReaderPublication.preloadRoute();</script>
   <meta charset="utf-8">
@@ -3533,6 +3533,7 @@
           <button id="document-archive-tab" class="primary-tab" type="button" data-i18n="World">World</button>
           <button id="cosmetics-tab" class="primary-tab" type="button" data-i18n="Cosmetics" hidden>Cosmetics</button>
         </nav>
+        <script>ReaderPublication.offerCosmetics(document.getElementById("cosmetics-tab"));</script>
       </div>
       <div id="current-story-title" class="story-title">Loading...</div>
       <div class="top-actions">
@@ -3809,7 +3810,7 @@
   </dialog>
 
   <link rel="stylesheet" href="styles/reader_bundle.css?v=656400a323cfbfaa">
-<link rel="stylesheet" href="styles/reader_theme.css?v=69ce6a3e39854589">
+<link rel="stylesheet" href="styles/reader_theme.css?v=b87becfce6ed8382">
 <link rel="stylesheet" href="styles/reader_layout.css?v=915d6e8eab2f1b27">
 <script src="scripts/reader_bundle.js?v=49a8c63b312f4ee4"></script>
   <script>
@@ -4149,18 +4150,11 @@
     const classicWardrobeUrl = new URL("../avatar_creator/index.html", document.baseURI);
     const betaWardrobeUrl = new URL("../wardrobe3d/index.html", document.baseURI);
     let cosmeticsUrl = classicWardrobeUrl, hasClassic = false, hasBeta = false;
-    async function installedEditor(url) {
-      const response = await ReaderPublication.fetch(url, {method:"HEAD"});
-      return response.ok && response.headers.get("X-TEA-Wardrobe") === "1";
-    }
-    // Private servers mark installed editors with a header. Static public hosts cannot, so a
-    // public build offers each editor whose library its config names; 3D also reads the 2D catalogue.
+    // The page shell starts this check beside the tab (ReaderPublication.offerCosmetics), so the
+    // tab is usually showing already; the reader reuses the same answer.
     const wardrobeConfig = window.TEA_CONFIG || {};
-    const cosmeticsAvailable = location.protocol === "file:" ? Promise.resolve(false)
-      : (wardrobeConfig.public_reader
-        ? Promise.resolve([!!wardrobeConfig.wardrobe_2d_base, !!(wardrobeConfig.wardrobe_2d_base && wardrobeConfig.wardrobe_3d_base)])
-        : Promise.all([classicWardrobeUrl, betaWardrobeUrl].map(url => installedEditor(url).catch(() => false))))
-        .then(([classic, beta]) => { hasClassic = classic; hasBeta = beta; return classic || beta; });
+    const cosmeticsAvailable = ReaderPublication.cosmeticsEditors()
+      .then(([classic, beta]) => { hasClassic = classic; hasBeta = beta; return classic || beta; });
     cosmeticsAvailable.then(available => { cosmeticsTab.hidden = !available; });
     const currentStoryTitle = document.getElementById("current-story-title");
     const languageSelect = document.getElementById("language-select");
@@ -6561,7 +6555,7 @@
       const archiveBrowse = primaryView === "archive";
       appShell.classList.toggle("home-view", homeOpen);
       appShell.classList.toggle("cosmetics-view", cosmeticsOpen);
-      if (!cosmeticsOpen) appShell.classList.remove("wardrobe-expanded", "wardrobe-inspecting");
+      if (!cosmeticsOpen) appShell.classList.remove("wardrobe-expanded", "wardrobe-inspecting", "login-scenes-open");
       homePage.hidden = !homeOpen;
       homeTab.classList.toggle("active", homeOpen);
       homeTab.setAttribute("aria-selected", String(homeOpen));
@@ -6679,6 +6673,33 @@
     }
 
     let wardrobeSession = null, wardrobeReady = false, wardrobeNoticeTimer;
+    let sceneMerlinControls = null;
+    function placeSceneMerlinControls() {
+      if (!sceneMerlinControls) return;
+      const {panel, settings} = sceneMerlinControls;
+      const inReader = settingsButton.getClientRects().length > 0;
+      const target = inReader ? settingsPopover : settings;
+      if (panel.parentNode !== target) target.append(panel);
+      settings.hidden = inReader;
+    }
+    function releaseSceneMerlinControls() {
+      if (!sceneMerlinControls) return;
+      const {panel, settings} = sceneMerlinControls;
+      settings.append(panel);
+      settings.hidden = false;
+      sceneMerlinControls = null;
+    }
+    cosmeticsFrame.addEventListener("tea-scene-merlin-controls", event => {
+      if (event.detail?.active && primaryView === "cosmetics") {
+        releaseSceneMerlinControls();
+        sceneMerlinControls = event.detail;
+        placeSceneMerlinControls();
+      } else if (!event.detail || event.detail.panel === sceneMerlinControls?.panel) {
+        releaseSceneMerlinControls();
+      }
+    });
+    // The compact wardrobe can hide the reader toolbar while the scene stays open.
+    new ResizeObserver(placeSceneMerlinControls).observe(settingsButton);
     function wardrobeMessage(message) { cosmeticsFrame.contentWindow?.postMessage(message, location.origin); }
     function wardrobeReturnPoint() {
       return {view:primaryView === "cosmetics" ? "home" : primaryView,
@@ -6693,6 +6714,8 @@
       }
     }
     function unloadWardrobe() {
+      appShell.classList.remove("login-scenes-open");
+      releaseSceneMerlinControls();
       wardrobeReady = false;
       if (cosmeticsFrame.hasAttribute("src")) cosmeticsFrame.removeAttribute("src");
     }
@@ -16019,6 +16042,10 @@
       }).catch(() => { wardrobeWarmed = null; });
     }
     for (const type of ["pointerenter", "focus", "touchstart"]) cosmeticsTab.addEventListener(type, warmWardrobe, {passive: true});
+    cosmeticsFrame.addEventListener("tea-wardrobe-inspect", event => {
+      appShell.classList.toggle("wardrobe-inspecting", primaryView === "cosmetics" && event.detail?.open === true);
+      event.preventDefault();
+    });
     cosmeticsTab.addEventListener("click", () => {
       if (primaryView === "cosmetics") return scrollReaderToTop("smooth");
       playerAppearance.customize({opener:cosmeticsTab}).catch(()=>playerAppearance.customize({fresh:true,opener:cosmeticsTab}));
@@ -16034,6 +16061,7 @@
       // Phones: the wardrobe's expand button hides the reader's bars.
       if(type === "tea-wardrobe-expand"){appShell.classList.toggle("wardrobe-expanded",primaryView==="cosmetics"&&event.data.expanded===true);return;}
       if(type === "tea-wardrobe-inspect"){appShell.classList.toggle("wardrobe-inspecting",primaryView==="cosmetics"&&event.data.open===true);return;}
+      if(type === "tea-login-scenes"){appShell.classList.toggle("login-scenes-open",primaryView==="cosmetics"&&event.data.open===true);return;}
       if(type === "tea-wardrobe-ready"){wardrobeReady=true;sendWardrobeSession();return;}
       const session=wardrobeSession;
       if(!session || primaryView!=="cosmetics" || event.data.sessionId!==session.id)return;

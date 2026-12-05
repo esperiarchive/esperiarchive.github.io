@@ -2,6 +2,57 @@
 const StudioLocale = (() => {
   const rows = `
 3D Beta|3D 测试版|3D ベータ|3D 베타
+Login scenes|登录场景|ログインシーン|로그인 화면
+Music on|音乐开|音楽オン|음악 켜짐
+Music off|音乐关|音楽オフ|음악 꺼짐
+Loading music…|正在加载音乐…|音楽を読み込み中…|음악을 불러오는 중…
+Press Music to play.|点击音乐按钮播放。|音楽ボタンを押して再生してください。|음악 버튼을 눌러 재생하세요.
+Music unavailable. Try again.|音乐暂时无法播放，请重试。|音楽を再生できません。もう一度お試しください。|음악을 재생할 수 없습니다. 다시 시도해 주세요.
+Season|赛季|シーズン|시즌
+Starter|初始篇章|序章|서장
+Scene navigation|场景导航|シーンの選択|장면 탐색
+Previous scene|上一个场景|前のシーン|이전 장면
+Next scene|下一个场景|次のシーン|다음 장면
+Display|显示|表示|화면
+Scene|场景|シーン|장면
+Variant|版本|バリエーション|변형
+Merlin|梅林|マーリン|멀린
+Scene Merlin|场景中的梅林|シーンのマーリン|장면 속 멀린
+Settings|设置|設定|설정
+Title logo|标题标志|タイトルロゴ|타이틀 로고
+Export video|导出视频|動画を書き出す|영상 내보내기
+Cancel|取消|キャンセル|취소
+Video resolution|视频分辨率|動画の解像度|영상 해상도
+Download MP4|下载 MP4|MP4 をダウンロード|MP4 다운로드
+Export progress|导出进度|書き出しの進行状況|내보내기 진행률
+Opening, one idle loop, then the click ending. No audio.|开场、一次待机循环及点击后的结尾，无音频。|オープニング、待機ループ1回、クリック後のエンディングを収録します。音声はありません。|시작 장면, 대기 동작 한 주기, 클릭 후 마지막 장면까지 담습니다. 소리는 포함되지 않습니다.
+H.264 video export is unavailable in this browser.|此浏览器无法导出 H.264 视频。|このブラウザでは H.264 動画を書き出せません。|이 브라우저에서는 H.264 영상을 내보낼 수 없습니다.
+Rendering video…|正在渲染视频…|動画を描画中…|영상 렌더링 중…
+Finishing video…|正在完成视频…|動画を保存中…|영상 마무리 중…
+Export cancelled.|已取消导出。|書き出しをキャンセルしました。|내보내기를 취소했습니다.
+Download started.|已开始下载。|ダウンロードを開始しました。|다운로드를 시작했습니다.
+Video export failed.|视频导出失败。|動画の書き出しに失敗しました。|영상 내보내기에 실패했습니다.
+Upper left|左上角|左上|왼쪽 위
+Centered|居中|中央|가운데
+Off|关闭|オフ|끄기
+Resolution|分辨率|解像度|해상도
+Auto|自动|自動|자동
+Import look|导入造型|外見を読み込む|외형 불러오기
+Import saved look|导入已保存的造型|保存した外見を読み込む|저장한 외형 불러오기
+Exit full screen|退出全屏|全画面を終了|전체 화면 닫기
+Begin journey|开启旅程|旅を始める|여정 시작
+Opening|开场|オープニング|오프닝
+Idle|待机|待機中|대기 중
+Starting…|开始中…|開始中…|시작 중…
+End|结束|終了|종료
+Entering…|正在进入…|開始中…|입장 중…
+Replay|重播|もう一度見る|다시 보기
+From the wardrobe|来自衣橱|衣装室の外見|옷장에서 가져온 외형
+Saved looks|已保存的造型|保存した外見|저장한 외형
+Imported looks|已导入的造型|読み込んだ外見|불러온 외형
+loading 4K lighting…|正在加载 4K 光照…|4K 照明を読み込み中…|4K 조명을 불러오는 중…
+using 1080p lighting|使用 1080p 光照|1080p 照明を使用中|1080p 조명 사용 중
+Back to wardrobe|返回衣橱|衣装室に戻る|옷장으로 돌아가기
 2D version|2D 版|2D版|2D 버전
 Start a new 2D look|新建 2D 造型|新しい2Dスタイルを作る|새 2D 외형 만들기
 Retry|重试|再試行|다시 시도

@@ -346,6 +346,16 @@ class WardrobeRenderer extends Renderer {
       const L = v._ProbeLightDirection || [0, 0, 1, 0], q = quatYaw(this.yaw), r = mat4.trs([0, 0, 0], q);
       gl.uniform4f(prog.uniforms._ProbeLightDirection.loc, r[0] * L[0] + r[8] * L[2], L[1], r[2] * L[0] + r[10] * L[2], 0);
     }
+    // A login scene's light (scene-stage.js): the same uniforms, with the scene's values.
+    // Programs survive detaching a stage or switching its lighting back to wardrobe mode.
+    if (prog.uniforms._LoginLampCount && this.sceneUniforms?._LoginLampCount == null)
+      gl.uniform1f(prog.uniforms._LoginLampCount.loc, 0);
+    for (const name of ['_LoginCorners', '_LoginLookTint', '_LoginFillAmbient', '_LoginFillDirection'])
+      if (prog.uniforms[name] && !this.sceneUniforms?.[name]) gl.uniform4f(prog.uniforms[name].loc, 0, 0, 0, 0);
+    if (this.sceneUniforms) for (const [name, value] of Object.entries(this.sceneUniforms)) {
+      const u = prog.uniforms[name]; if (!u) continue;
+      if (Array.isArray(value)) gl.uniform4fv(u.loc, value); else gl.uniform1f(u.loc, value);
+    }
     gl.uniformMatrix4fv(prog.uniforms.uObject.loc, false, d.part.object);
     gl.uniformMatrix4fv(prog.uniforms.uView.loc, false, camera.view); gl.uniformMatrix4fv(prog.uniforms.uProj.loc, false, camera.proj);
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, d.part.boneTex); gl.uniform1i(prog.uniforms.uBones.loc, unit++);
@@ -393,16 +403,20 @@ class WardrobeRenderer extends Renderer {
     }
     if (!this.msaa) {
       const supported = format => [...gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES)];
-      const depthSamples = supported(gl.DEPTH_COMPONENT24);
+      const depthFormat = this.sceneFootprints ? gl.DEPTH24_STENCIL8 : gl.DEPTH_COMPONENT24;
+      const depthSamples = supported(depthFormat);
       const samples = supported(gl.RGBA16F).find(n => n <= 4 && depthSamples.includes(n)) || 0;
       const fb = gl.createFramebuffer(), color = gl.createRenderbuffer(), z = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, color); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA16F, width, height);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, width, height);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depthFormat, width, height);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Unsupported render target.');
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, this.sceneFootprints ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Unsupported render target.');
       this.msaa = fb; this.renderbuffers.push(color, z); this.lit = this.target(width, height);
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa); gl.clearColor(0, 0, 0, 0);
+    if (this.sceneFootprints) gl.stencilMask(255);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (this.sceneFootprints ? gl.STENCIL_BUFFER_BIT : 0));
+    this.beforeLit?.(camera, list);
     for (const d of list) {
       const state = this.passState(d), prog = state.program, v = d.material.values; gl.useProgram(prog.p);
       if (prog.uniforms.uResolution) gl.uniform2f(prog.uniforms.uResolution.loc, width, height);

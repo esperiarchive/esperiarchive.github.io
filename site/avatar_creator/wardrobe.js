@@ -150,21 +150,30 @@
       new MutationObserver(sync).observe(original,{attributes:true,attributeFilter:['disabled']});
       actions.append(proxy);
     }
-    dialog.append(close,actions);document.body.append(dialog);stage.append(open);
+    dialog.append(close,actions);document.body.append(dialog);
+    (stage.querySelector('.preview-actions') || stage).append(open);
+    function resizeHost(expanded){
+      // Let the reader size the iframe in this layout pass, before measuring the live canvas.
+      const handled=window.frameElement && !window.frameElement.dispatchEvent(
+        new CustomEvent('tea-wardrobe-inspect',{cancelable:true,detail:{open:expanded}}));
+      if(!handled)report(expanded);
+    }
     let placeholder=null;
     open.onclick=()=>{
       if(dialog.open)return;
+      resizeHost(true);
       placeholder=document.createComment('wardrobe preview');stage.before(placeholder);
       dialog.prepend(stage);root.classList.add('wardrobe-inspecting');
+      dialog.showModal();close.focus({preventScroll:true});
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:true}));
-      dialog.showModal();close.focus({preventScroll:true});report(true);
     };
     close.onclick=()=>dialog.close();
     dialog.addEventListener('close',()=>{
       if(!placeholder)return;
+      resizeHost(false);
       placeholder.replaceWith(stage);placeholder=null;root.classList.remove('wardrobe-inspecting');
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:false}));
-      report(false);open.focus({preventScroll:true});
+      open.focus({preventScroll:true});
     });
     return dialog;
   }

@@ -285,5 +285,29 @@
     return payload;
   }
 
-  global.ReaderPublication = Object.freeze({ url, fetch: fetchResource, readJson, expandShared, preloadRoute, canWarm, warm, warmJson });
+  // The wardrobe editors this reader can open, as [2D, 3D]. Private servers mark installed editors
+  // with a header. Static public hosts cannot, so a public build offers each editor whose library its
+  // config names; 3D also reads the 2D catalogue. One check serves the tab and the reader.
+  let editors = null;
+  function cosmeticsEditors() {
+    if (editors) return editors;
+    if (global.location?.protocol === "file:") return editors = Promise.resolve([false, false]);
+    if (config.public_reader) {
+      return editors = Promise.resolve([!!config.wardrobe_2d_base, !!(config.wardrobe_2d_base && config.wardrobe_3d_base)]);
+    }
+    const installed = path => global.fetch(new URL(path, document.baseURI), {method: "HEAD"})
+      .then(response => response.ok && response.headers.get("X-TEA-Wardrobe") === "1").catch(() => false);
+    return editors = Promise.all(["../avatar_creator/index.html", "../wardrobe3d/index.html"].map(installed));
+  }
+
+  // Called right after the tab is parsed, so Cosmetics appears with the other tabs instead of after
+  // the reader scripts load. A public build already knows; a private server answers the check quickly.
+  function offerCosmetics(tab) {
+    if (!tab) return;
+    if (config.public_reader && global.location?.protocol !== "file:") tab.hidden = !config.wardrobe_2d_base;
+    cosmeticsEditors().then(([classic, beta]) => { tab.hidden = !(classic || beta); });
+  }
+
+  global.ReaderPublication = Object.freeze({ url, fetch: fetchResource, readJson, expandShared, preloadRoute, canWarm, warm, warmJson,
+    cosmeticsEditors, offerCosmetics });
 })(window);

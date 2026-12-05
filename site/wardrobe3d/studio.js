@@ -283,6 +283,7 @@
     $('classic').title = tr(seed?.recipe?.wardrobe3d ? 'Start a new 2D look' : '2D version');
     $('reader-use').disabled = !session || !renderer || lost || saving || committed !== revision;
     $('classic').disabled = saving;
+    $('login-scenes').disabled = !renderer || lost || saving || committed !== revision;
     document.querySelector('.workspace').inert = saving || lost || !catalog || !view;
     $('reader-look-name').disabled = saving;
     notify(message,detail);
@@ -384,6 +385,37 @@
   }
   const snapshot = () => ({gender, name:$('reader-look-name').value, recipe:{
     avatarIds:{...ids}, ...(presentation ? {presentation:{...presentation}} : {}), wardrobe3d:structuredClone(view)}});
+  const sceneButton = $('login-scenes'), sceneDialog = $('scene-preview');
+  fetch(new URL('scenes/worlds.json',library3d)).then(async response => {
+    if (response.ok && (await response.json()).scenes?.length) sceneButton.hidden = false;
+  }).catch(() => {}); // Some wardrobe installations only have the character library.
+  sceneButton.onclick = () => {
+    const url = new URL('palace.html',location.href);
+    url.searchParams.set('data',library3d.href);
+    url.searchParams.set('look',JSON.stringify({gender,sel:{...ids,outfitGender:view.outfitGender},
+      fit:{fillLegs:view.fillLegs,hairCollide:view.hairCollide,layerFitOn:view.layerFitOn}}));
+    url.searchParams.set('embedded','wardrobe');
+    url.searchParams.set('lang',language);
+    const frame = document.createElement('iframe');
+    if(embedded)frame.addEventListener('tea-scene-merlin-controls',event=>{
+      if(frame===sceneDialog.querySelector('iframe'))
+        window.frameElement?.dispatchEvent(new CustomEvent('tea-scene-merlin-controls',{detail:event.detail}));
+    });
+    frame.title = tr('Login scenes');
+    frame.allowFullscreen = true;
+    frame.src = url.href;
+    stopSpin();
+    sceneDialog.append(frame);
+    sceneDialog.showModal();
+    if(embedded)send('tea-login-scenes',{open:true});
+  };
+  $('close-scenes').onclick = () => sceneDialog.close();
+  sceneDialog.addEventListener('close',() => {
+    if(embedded)send('tea-login-scenes',{open:false});
+    if(embedded)window.frameElement?.dispatchEvent(new CustomEvent('tea-scene-merlin-controls'));
+    sceneDialog.querySelector('iframe')?.remove();
+    sceneButton.focus();
+  });
   function applySeed() {
     stopSpin(); saving=false; notify(); $('reader-look-name').value=seed?.name || '';
     try {
@@ -571,6 +603,7 @@
     finally{saving=false;refresh();scheduleDraw();}
   };
   const stage=$('stage'), pointers=new Map();
+  stage.addEventListener('wardrobe-inspect',draw);
   new ResizeObserver(scheduleDraw).observe(stage);
   const centroid=()=>{
     const points=[...pointers.values()], [a,b]=points;
@@ -606,6 +639,16 @@
   if (embedded) {
     Wardrobe.bindReaderFrameFit(height => send('tea-cosmetics-height', {height}));
   }
-  seed={gender:params.get('gender')};initializeLook(seed);refresh();
+  seed={gender:params.get('gender')};
+  if(!embedded){
+    const returned=new URLSearchParams(location.hash.slice(1)).get('look');
+    if(returned){
+      try{
+        const look=JSON.parse(returned);
+        if(['female','male'].includes(look?.gender) && look.recipe?.avatarIds?.outfit) seed=look;
+      }catch{}
+    }
+  }
+  initializeLook(seed);refresh();
   send('tea-wardrobe-ready');boot();loadItemDetails();
 })();

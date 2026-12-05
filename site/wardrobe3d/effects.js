@@ -21,7 +21,7 @@ uniform vec4 _MainTex_Color, _BlendTex_Color, _MainTex_Color_W, _White_Color, _B
 uniform float _AFKFxKind, _AFKPreviewTime, _TimeScale, _AlphaCT, _Alpha_CT, _Mask, _SoftMask, _Tile, _Blend;
 uniform float _Light_Dark_Set, _RGB_Set, _MainTex_Channel_R_A, _OneMinus, _Soft_Mask_Oneminus, _Tile_OneMinus, _UseVertCol, _FadeRate;
 uniform float _PolarUV_Main, _PolarUV_Tile, _PolarUV_Mask;
-uniform float _AFKGlassTexture;
+uniform float _AFKGlassTexture, _AFKStaticButterfly;
 out vec4 outColor;
 vec2 effectUV(vec2 uv, vec4 st, vec4 motion, float polar, float time){
   vec2 delta=uv-_PolarUV_Center_Main.xy;
@@ -30,6 +30,12 @@ vec2 effectUV(vec2 uv, vec4 st, vec4 motion, float polar, float time){
   return vec2(c*p.x+s*p.y,-s*p.x+c*p.y)+0.5;
 }
 void main(){
+  // Still butterfly: texture alpha is coverage; vertex colours/mask are flight data.
+  if(_AFKStaticButterfly>0.5){
+    vec4 wing=texture(_MainTex,vUvRaw);
+    outColor=vec4(wing.rgb*_Main_Color.rgb,sat(wing.a*_Main_Color.a*_Alpha_CT));
+    return;
+  }
   if(_AFKFxKind>3.5){
     vec3 n=normalize(vNormal),v=normalize(uCameraPos-vWorld);
     float rim=pow(1.-sat(abs(dot(n,v))),3.);
@@ -220,7 +226,7 @@ void main(){
   outColor=vec4(LinearToGammaSpace(max(color,vec3(0))),1);
 }`;
 
-const LIQUID_FS = COMMON + GAMMA_HELPERS + FX_VARYINGS + `
+const LIQUID_FS = COMMON + GAMMA_HELPERS + FX_VARYINGS + LOGIN_PROBE + `
 uniform mat4 uObject, uView;
 uniform sampler2D _MainTex, _WaveTex;
 uniform vec4 _Color, _MidTint, _DarkTint, _WaveTexUVParam, _LiquidColor, _LiquidDarkColor, _LiquidLineColor, _LiquidMask_ST, _LiquidFresnel_Param, _LiquidFresnel_Color;
@@ -262,7 +268,7 @@ void main(){
   vec3 direct=min(_ProbeZoneIntensity,1.5)*mix(vec3(1),_ProbeZoneColor.rgb,_EnvColorWeight);
   float weight=sat((1.-_EnvColorWeight)*(1.-a)+a);
   vec3 ambient=max(mix(base,base*_ProbeAmbientColor.rgb,_ProbeAmbientColor.a),vec3(.000061));
-  vec3 color=direct*mix(ambient,tone,weight)+_ProbeSH*_LightProbWeight*base;
+  vec3 color=direct*mix(ambient,tone,weight)+LoginProbe(N,vec3(_ProbeSH))*_LightProbWeight*base;
   outColor=vec4(max(color,vec3(0)),sat(_Color.a*_Alpha));
 }`;
 
@@ -299,6 +305,8 @@ void main(){
   });
   proto.passState = function (d) {
     const v = d.material.values;
+    // Uniforms persist between draws; older exported materials omit these flags.
+    if(d.kind==='layered'){v._AFKStaticButterfly ??= 0;v._AFKGlassTexture ??= 0;}
     switch (d.kind) {
       case 'layered': return { program: this.program('fx-layered', SKIN_VS, LAYERED_FS), blend: [5, v._AFKDestinationBlend ?? 10, 1, 10], depthWrite: (v._AFKDepthWrite ?? 0) > .5, cull: v._CullMode ?? 0 };
       case 'fxstyle': return { program: this.program('fx-style', FX_VS, FXSTYLE_FS), blend: [5, v._BlendMode ?? 10, 1, 10], depthWrite: (v._Z_Write ?? 0) > .5, depthFunc: ZTEST[v._Z_Test ?? 4], cull: v._CullMode ?? 0 };

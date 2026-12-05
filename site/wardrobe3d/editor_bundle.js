@@ -151,21 +151,30 @@ void 0;
       new MutationObserver(sync).observe(original,{attributes:true,attributeFilter:['disabled']});
       actions.append(proxy);
     }
-    dialog.append(close,actions);document.body.append(dialog);stage.append(open);
+    dialog.append(close,actions);document.body.append(dialog);
+    (stage.querySelector('.preview-actions') || stage).append(open);
+    function resizeHost(expanded){
+      // Let the reader size the iframe in this layout pass, before measuring the live canvas.
+      const handled=window.frameElement && !window.frameElement.dispatchEvent(
+        new CustomEvent('tea-wardrobe-inspect',{cancelable:true,detail:{open:expanded}}));
+      if(!handled)report(expanded);
+    }
     let placeholder=null;
     open.onclick=()=>{
       if(dialog.open)return;
+      resizeHost(true);
       placeholder=document.createComment('wardrobe preview');stage.before(placeholder);
       dialog.prepend(stage);root.classList.add('wardrobe-inspecting');
+      dialog.showModal();close.focus({preventScroll:true});
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:true}));
-      dialog.showModal();close.focus({preventScroll:true});report(true);
     };
     close.onclick=()=>dialog.close();
     dialog.addEventListener('close',()=>{
       if(!placeholder)return;
+      resizeHost(false);
       placeholder.replaceWith(stage);placeholder=null;root.classList.remove('wardrobe-inspecting');
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:false}));
-      report(false);open.focus({preventScroll:true});
+      open.focus({preventScroll:true});
     });
     return dialog;
   }
@@ -419,8 +428,41 @@ void main(){
   outColor = vec4(vEyeDepth,0,0,1);
 }`;
 
+const LOGIN_PROBE = `
+uniform vec4 _LoginFillAmbient, _LoginFillDirection;
+vec3 LoginProbe(vec3 normal, vec3 materialProbe) {
+  if (_LoginFillAmbient.w == 0.) return materialProbe;
+  return _LoginFillAmbient.w * (_LoginFillAmbient.rgb + vec3(1., .91, .79) * max(0., dot(normal, _LoginFillDirection.xyz)));
+}`;
+
+const LOGIN_LAMPS = `
+uniform float _LoginLampCount, _LoginLampLimit;
+uniform vec4 _LoginCorners;
+uniform vec4 _LoginLookTint;
+float LoginCornerFactor(vec2 screen){
+  if(_LoginCorners.z<=0.)return 1.;
+  vec2 cameraUV=vec2(screen.x,1.-screen.y);
+  return pow(clamp(1.-distance(cameraUV,_LoginCorners.xy)/max(.0001,1.-_LoginCorners.w),0.,1.),_LoginCorners.z);
+}
+uniform vec4 _LoginLampPosition[8], _LoginLampColor[8], _LoginLampDirection[8];
+vec3 LoginLampLight(vec3 position,vec3 normal){
+  vec3 sum=vec3(0);
+  for(int i=0;i<int(_LoginLampCount);i++){
+    vec4 lamp=_LoginLampPosition[i],cone=_LoginLampDirection[i],color=_LoginLampColor[i];
+    vec3 delta=lamp.xyz-position;
+    float distance2=max(dot(delta,delta),.0001);
+    vec3 L=delta*inversesqrt(distance2);
+    float fade=clamp((1.-distance2/(lamp.w*lamp.w))/.36,0.,1.);
+    float spot=cone.w<0.?1.:clamp((dot(-L,cone.xyz)-cone.w)/max(.001,color.w-cone.w),0.,1.);
+    sum+=color.rgb*(fade*spot*spot*max(dot(normal,L),0.)/distance2);
+  }
+  // The city uses very intense, short-range spotlights. Roll off their combined
+  // diffuse response while preserving the lamp colour on faces and costumes.
+  if (_LoginLampLimit > 0.) sum /= 1. + max(sum.r, max(sum.g, sum.b)) / _LoginLampLimit;
+  return sum;
+}`;
 // AFKRecovered/PortraitLighting frag (gamma color space path), _PortraitLayerMode = 0.
-const LIT_FS = COMMON + `
+const LIT_FS = COMMON + LOGIN_LAMPS + LOGIN_PROBE + `
 in vec2 vUv; in vec2 vUv1; in vec3 vNormal; in vec3 vWorld; in float vEyeDepth;
 uniform sampler2D _MainTex, _MiscMap, _Mask, _MAKEUP_Tex, _ProbeLinearDepth;
 uniform float _MAKEUP, _ProbeSkin, _Thickness, _SubsurfaceNormalDistortion, _ScatteringExp, _ScatteringScale;
@@ -437,6 +479,7 @@ void main(){
   vec4 tex = texture(_MainTex,vUv);
   vec3 base = FromSrgb(tex.rgb);
   base *= _Color.rgb;
+  if(_LoginLookTint.w>0.)base*=_LoginLookTint.rgb;
   if(_MAKEUP>0.0){ vec4 o=texture(_MAKEUP_Tex,vUv1); o.rgb=FromSrgb(o.rgb); base=mix(base,o.rgb,clamp(o.a*_MAKEUP,0.,1.)); }
   vec3 N = normalize(vNormal), L = normalize(_ProbeLightDirection.xyz);
   // Orthographic: V = UNITY_MATRIX_V[2].xyz (third row of the view matrix).
@@ -489,10 +532,11 @@ void main(){
     result += clamp(edge*tint,0.,1.)*direct*_ProbeRim;
   }
   result += misc.r*_EmissionColor.rgb*_ProbeEmission;
-  result += max(_ProbeSH.rgb,vec3(0))*_LightProbWeight*base;
+  result += LoginProbe(N,max(_ProbeSH.rgb,vec3(0)))*_LightProbWeight*base;
+  result += base*LoginLampLight(vWorld,N);
   result += indirectSpec;
   result = max(result,vec3(0))*(1.-_ProbeGlobalFactor*_GlobalColorFactorWeight);
-  result = ToSrgb(result);
+  result = ToSrgb(result*LoginCornerFactor(gl_FragCoord.xy/uResolution));
   float alphaOut = tex.a*_Color.a;
   if(_ALPHATEST>.5 && alphaOut-_Cutoff<0.0) discard;
   if(_ProbeForceOpaque>.5) alphaOut = 1.;
@@ -500,12 +544,14 @@ void main(){
 }`;
 
 // AFK/Avatar Surface (unlit texture x tint), gamma color space: raw output.
-const SURFACE_FS = `#version 300 es
-precision highp float;
+const SURFACE_FS = COMMON + LOGIN_LAMPS + `
 in vec2 vUv; in vec2 vUv1; in vec3 vNormal; in vec3 vWorld; in float vEyeDepth;
 uniform sampler2D _MainTex; uniform vec4 _Color; uniform float _ALPHATEST, _Cutoff;
+uniform vec2 uResolution;
 out vec4 outColor;
-void main(){ vec4 c=texture(_MainTex,vUv)*_Color; if(_ALPHATEST>.5 && c.a-_Cutoff<0.0) discard; outColor=c; }`;
+void main(){ vec4 c=texture(_MainTex,vUv)*_Color; if(_ALPHATEST>.5 && c.a-_Cutoff<0.0) discard;
+  if(_LoginLookTint.w>0. || _LoginCorners.z>0.)c.rgb=ToSrgb(FromSrgb(c.rgb)*mix(vec3(1.),_LoginLookTint.rgb,_LoginLookTint.w)*LoginCornerFactor(gl_FragCoord.xy/uResolution));
+  outColor=c; }`;
 
 const SHADERS = { 'AFKRecovered/PortraitLighting': 'lit', 'AFK/Avatar Surface': 'surface' };
 
@@ -1138,6 +1184,16 @@ class WardrobeRenderer extends Renderer {
       const L = v._ProbeLightDirection || [0, 0, 1, 0], q = quatYaw(this.yaw), r = mat4.trs([0, 0, 0], q);
       gl.uniform4f(prog.uniforms._ProbeLightDirection.loc, r[0] * L[0] + r[8] * L[2], L[1], r[2] * L[0] + r[10] * L[2], 0);
     }
+    // A login scene's light (scene-stage.js): the same uniforms, with the scene's values.
+    // Programs survive detaching a stage or switching its lighting back to wardrobe mode.
+    if (prog.uniforms._LoginLampCount && this.sceneUniforms?._LoginLampCount == null)
+      gl.uniform1f(prog.uniforms._LoginLampCount.loc, 0);
+    for (const name of ['_LoginCorners', '_LoginLookTint', '_LoginFillAmbient', '_LoginFillDirection'])
+      if (prog.uniforms[name] && !this.sceneUniforms?.[name]) gl.uniform4f(prog.uniforms[name].loc, 0, 0, 0, 0);
+    if (this.sceneUniforms) for (const [name, value] of Object.entries(this.sceneUniforms)) {
+      const u = prog.uniforms[name]; if (!u) continue;
+      if (Array.isArray(value)) gl.uniform4fv(u.loc, value); else gl.uniform1f(u.loc, value);
+    }
     gl.uniformMatrix4fv(prog.uniforms.uObject.loc, false, d.part.object);
     gl.uniformMatrix4fv(prog.uniforms.uView.loc, false, camera.view); gl.uniformMatrix4fv(prog.uniforms.uProj.loc, false, camera.proj);
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, d.part.boneTex); gl.uniform1i(prog.uniforms.uBones.loc, unit++);
@@ -1185,16 +1241,20 @@ class WardrobeRenderer extends Renderer {
     }
     if (!this.msaa) {
       const supported = format => [...gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES)];
-      const depthSamples = supported(gl.DEPTH_COMPONENT24);
+      const depthFormat = this.sceneFootprints ? gl.DEPTH24_STENCIL8 : gl.DEPTH_COMPONENT24;
+      const depthSamples = supported(depthFormat);
       const samples = supported(gl.RGBA16F).find(n => n <= 4 && depthSamples.includes(n)) || 0;
       const fb = gl.createFramebuffer(), color = gl.createRenderbuffer(), z = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, color); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA16F, width, height);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, width, height);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, depthFormat, width, height);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Unsupported render target.');
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, this.sceneFootprints ? gl.DEPTH_STENCIL_ATTACHMENT : gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('Unsupported render target.');
       this.msaa = fb; this.renderbuffers.push(color, z); this.lit = this.target(width, height);
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.msaa); gl.clearColor(0, 0, 0, 0);
+    if (this.sceneFootprints) gl.stencilMask(255);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (this.sceneFootprints ? gl.STENCIL_BUFFER_BIT : 0));
+    this.beforeLit?.(camera, list);
     for (const d of list) {
       const state = this.passState(d), prog = state.program, v = d.material.values; gl.useProgram(prog.p);
       if (prog.uniforms.uResolution) gl.uniform2f(prog.uniforms.uResolution.loc, width, height);
@@ -1273,7 +1333,7 @@ uniform vec4 _MainTex_Color, _BlendTex_Color, _MainTex_Color_W, _White_Color, _B
 uniform float _AFKFxKind, _AFKPreviewTime, _TimeScale, _AlphaCT, _Alpha_CT, _Mask, _SoftMask, _Tile, _Blend;
 uniform float _Light_Dark_Set, _RGB_Set, _MainTex_Channel_R_A, _OneMinus, _Soft_Mask_Oneminus, _Tile_OneMinus, _UseVertCol, _FadeRate;
 uniform float _PolarUV_Main, _PolarUV_Tile, _PolarUV_Mask;
-uniform float _AFKGlassTexture;
+uniform float _AFKGlassTexture, _AFKStaticButterfly;
 out vec4 outColor;
 vec2 effectUV(vec2 uv, vec4 st, vec4 motion, float polar, float time){
   vec2 delta=uv-_PolarUV_Center_Main.xy;
@@ -1282,6 +1342,12 @@ vec2 effectUV(vec2 uv, vec4 st, vec4 motion, float polar, float time){
   return vec2(c*p.x+s*p.y,-s*p.x+c*p.y)+0.5;
 }
 void main(){
+  // Still butterfly: texture alpha is coverage; vertex colours/mask are flight data.
+  if(_AFKStaticButterfly>0.5){
+    vec4 wing=texture(_MainTex,vUvRaw);
+    outColor=vec4(wing.rgb*_Main_Color.rgb,sat(wing.a*_Main_Color.a*_Alpha_CT));
+    return;
+  }
   if(_AFKFxKind>3.5){
     vec3 n=normalize(vNormal),v=normalize(uCameraPos-vWorld);
     float rim=pow(1.-sat(abs(dot(n,v))),3.);
@@ -1472,7 +1538,7 @@ void main(){
   outColor=vec4(LinearToGammaSpace(max(color,vec3(0))),1);
 }`;
 
-const LIQUID_FS = COMMON + GAMMA_HELPERS + FX_VARYINGS + `
+const LIQUID_FS = COMMON + GAMMA_HELPERS + FX_VARYINGS + LOGIN_PROBE + `
 uniform mat4 uObject, uView;
 uniform sampler2D _MainTex, _WaveTex;
 uniform vec4 _Color, _MidTint, _DarkTint, _WaveTexUVParam, _LiquidColor, _LiquidDarkColor, _LiquidLineColor, _LiquidMask_ST, _LiquidFresnel_Param, _LiquidFresnel_Color;
@@ -1514,7 +1580,7 @@ void main(){
   vec3 direct=min(_ProbeZoneIntensity,1.5)*mix(vec3(1),_ProbeZoneColor.rgb,_EnvColorWeight);
   float weight=sat((1.-_EnvColorWeight)*(1.-a)+a);
   vec3 ambient=max(mix(base,base*_ProbeAmbientColor.rgb,_ProbeAmbientColor.a),vec3(.000061));
-  vec3 color=direct*mix(ambient,tone,weight)+_ProbeSH*_LightProbWeight*base;
+  vec3 color=direct*mix(ambient,tone,weight)+LoginProbe(N,vec3(_ProbeSH))*_LightProbWeight*base;
   outColor=vec4(max(color,vec3(0)),sat(_Color.a*_Alpha));
 }`;
 
@@ -1551,6 +1617,8 @@ void main(){
   });
   proto.passState = function (d) {
     const v = d.material.values;
+    // Uniforms persist between draws; older exported materials omit these flags.
+    if(d.kind==='layered'){v._AFKStaticButterfly ??= 0;v._AFKGlassTexture ??= 0;}
     switch (d.kind) {
       case 'layered': return { program: this.program('fx-layered', SKIN_VS, LAYERED_FS), blend: [5, v._AFKDestinationBlend ?? 10, 1, 10], depthWrite: (v._AFKDepthWrite ?? 0) > .5, cull: v._CullMode ?? 0 };
       case 'fxstyle': return { program: this.program('fx-style', FX_VS, FXSTYLE_FS), blend: [5, v._BlendMode ?? 10, 1, 10], depthWrite: (v._Z_Write ?? 0) > .5, depthFunc: ZTEST[v._Z_Test ?? 4], cull: v._CullMode ?? 0 };
@@ -2692,8 +2760,9 @@ class FullWardrobe extends WardrobeRenderer {
         const j = part.skinned ? joints[i * 4] : 0, m = mat4.mul(object, skin.subarray(j * 16, j * 16 + 16)), v = inst.pos.subarray(i * 3, i * 3 + 3);
         for (let a = 0; a < 3; a++) { const w = m[a] * v[0] + m[4 + a] * v[1] + m[8 + a] * v[2] + m[12 + a]; lo[a] = Math.min(lo[a], w); hi[a] = Math.max(hi[a], w); }
       }
-      active.push({ ...inst, item, path: part.path, object, submeshes, sortingFudge: part.sortingFudge || 0, sortingLayer: part.sortingLayer || 0, sortingOrder: part.sortingOrder || 0, state: { visible: true, overrides: [] }, center: lo.map((v, a) => (v + hi[a]) / 2), layout: inst.layout });
+      active.push({ ...inst, item, part, path: part.path, object, submeshes, sortingFudge: part.sortingFudge || 0, sortingLayer: part.sortingLayer || 0, sortingOrder: part.sortingOrder || 0, state: { visible: true, overrides: [] }, center: lo.map((v, a) => (v + hi[a]) / 2), layout: inst.layout });
     }
+    this.skeletonState = {tables, poseIndex, root, adjustments};
     this.active = active; this.pose = poseName; this.selection = selection; this.filled = !!(fillItem || repair); this.hairMoved = hairMoved; this.fittedLeg = fittedLeg; this.layersMoved = layers.moved || 0;
     const faceHead = face?.bones.find(b => b.path.split('/').pop() === 'Bip001 Head');
     this.headTransform = faceHead ? compute(faceHead.path) : null;
@@ -3049,6 +3118,57 @@ Build: {name}|体型：{name}|体型：{name}|체형: {name}
 const StudioLocale = (() => {
   const rows = `
 3D Beta|3D 测试版|3D ベータ|3D 베타
+Login scenes|登录场景|ログインシーン|로그인 화면
+Music on|音乐开|音楽オン|음악 켜짐
+Music off|音乐关|音楽オフ|음악 꺼짐
+Loading music…|正在加载音乐…|音楽を読み込み中…|음악을 불러오는 중…
+Press Music to play.|点击音乐按钮播放。|音楽ボタンを押して再生してください。|음악 버튼을 눌러 재생하세요.
+Music unavailable. Try again.|音乐暂时无法播放，请重试。|音楽を再生できません。もう一度お試しください。|음악을 재생할 수 없습니다. 다시 시도해 주세요.
+Season|赛季|シーズン|시즌
+Starter|初始篇章|序章|서장
+Scene navigation|场景导航|シーンの選択|장면 탐색
+Previous scene|上一个场景|前のシーン|이전 장면
+Next scene|下一个场景|次のシーン|다음 장면
+Display|显示|表示|화면
+Scene|场景|シーン|장면
+Variant|版本|バリエーション|변형
+Merlin|梅林|マーリン|멀린
+Scene Merlin|场景中的梅林|シーンのマーリン|장면 속 멀린
+Settings|设置|設定|설정
+Title logo|标题标志|タイトルロゴ|타이틀 로고
+Export video|导出视频|動画を書き出す|영상 내보내기
+Cancel|取消|キャンセル|취소
+Video resolution|视频分辨率|動画の解像度|영상 해상도
+Download MP4|下载 MP4|MP4 をダウンロード|MP4 다운로드
+Export progress|导出进度|書き出しの進行状況|내보내기 진행률
+Opening, one idle loop, then the click ending. No audio.|开场、一次待机循环及点击后的结尾，无音频。|オープニング、待機ループ1回、クリック後のエンディングを収録します。音声はありません。|시작 장면, 대기 동작 한 주기, 클릭 후 마지막 장면까지 담습니다. 소리는 포함되지 않습니다.
+H.264 video export is unavailable in this browser.|此浏览器无法导出 H.264 视频。|このブラウザでは H.264 動画を書き出せません。|이 브라우저에서는 H.264 영상을 내보낼 수 없습니다.
+Rendering video…|正在渲染视频…|動画を描画中…|영상 렌더링 중…
+Finishing video…|正在完成视频…|動画を保存中…|영상 마무리 중…
+Export cancelled.|已取消导出。|書き出しをキャンセルしました。|내보내기를 취소했습니다.
+Download started.|已开始下载。|ダウンロードを開始しました。|다운로드를 시작했습니다.
+Video export failed.|视频导出失败。|動画の書き出しに失敗しました。|영상 내보내기에 실패했습니다.
+Upper left|左上角|左上|왼쪽 위
+Centered|居中|中央|가운데
+Off|关闭|オフ|끄기
+Resolution|分辨率|解像度|해상도
+Auto|自动|自動|자동
+Import look|导入造型|外見を読み込む|외형 불러오기
+Import saved look|导入已保存的造型|保存した外見を読み込む|저장한 외형 불러오기
+Exit full screen|退出全屏|全画面を終了|전체 화면 닫기
+Begin journey|开启旅程|旅を始める|여정 시작
+Opening|开场|オープニング|오프닝
+Idle|待机|待機中|대기 중
+Starting…|开始中…|開始中…|시작 중…
+End|结束|終了|종료
+Entering…|正在进入…|開始中…|입장 중…
+Replay|重播|もう一度見る|다시 보기
+From the wardrobe|来自衣橱|衣装室の外見|옷장에서 가져온 외형
+Saved looks|已保存的造型|保存した外見|저장한 외형
+Imported looks|已导入的造型|読み込んだ外見|불러온 외형
+loading 4K lighting…|正在加载 4K 光照…|4K 照明を読み込み中…|4K 조명을 불러오는 중…
+using 1080p lighting|使用 1080p 光照|1080p 照明を使用中|1080p 조명 사용 중
+Back to wardrobe|返回衣橱|衣装室に戻る|옷장으로 돌아가기
 2D version|2D 版|2D版|2D 버전
 Start a new 2D look|新建 2D 造型|新しい2Dスタイルを作る|새 2D 외형 만들기
 Retry|重试|再試行|다시 시도
@@ -3436,6 +3556,7 @@ Loading…|加载中…|読み込み中…|불러오는 중…
     $('classic').title = tr(seed?.recipe?.wardrobe3d ? 'Start a new 2D look' : '2D version');
     $('reader-use').disabled = !session || !renderer || lost || saving || committed !== revision;
     $('classic').disabled = saving;
+    $('login-scenes').disabled = !renderer || lost || saving || committed !== revision;
     document.querySelector('.workspace').inert = saving || lost || !catalog || !view;
     $('reader-look-name').disabled = saving;
     notify(message,detail);
@@ -3537,6 +3658,37 @@ Loading…|加载中…|読み込み中…|불러오는 중…
   }
   const snapshot = () => ({gender, name:$('reader-look-name').value, recipe:{
     avatarIds:{...ids}, ...(presentation ? {presentation:{...presentation}} : {}), wardrobe3d:structuredClone(view)}});
+  const sceneButton = $('login-scenes'), sceneDialog = $('scene-preview');
+  fetch(new URL('scenes/worlds.json',library3d)).then(async response => {
+    if (response.ok && (await response.json()).scenes?.length) sceneButton.hidden = false;
+  }).catch(() => {}); // Some wardrobe installations only have the character library.
+  sceneButton.onclick = () => {
+    const url = new URL('palace.html',location.href);
+    url.searchParams.set('data',library3d.href);
+    url.searchParams.set('look',JSON.stringify({gender,sel:{...ids,outfitGender:view.outfitGender},
+      fit:{fillLegs:view.fillLegs,hairCollide:view.hairCollide,layerFitOn:view.layerFitOn}}));
+    url.searchParams.set('embedded','wardrobe');
+    url.searchParams.set('lang',language);
+    const frame = document.createElement('iframe');
+    if(embedded)frame.addEventListener('tea-scene-merlin-controls',event=>{
+      if(frame===sceneDialog.querySelector('iframe'))
+        window.frameElement?.dispatchEvent(new CustomEvent('tea-scene-merlin-controls',{detail:event.detail}));
+    });
+    frame.title = tr('Login scenes');
+    frame.allowFullscreen = true;
+    frame.src = url.href;
+    stopSpin();
+    sceneDialog.append(frame);
+    sceneDialog.showModal();
+    if(embedded)send('tea-login-scenes',{open:true});
+  };
+  $('close-scenes').onclick = () => sceneDialog.close();
+  sceneDialog.addEventListener('close',() => {
+    if(embedded)send('tea-login-scenes',{open:false});
+    if(embedded)window.frameElement?.dispatchEvent(new CustomEvent('tea-scene-merlin-controls'));
+    sceneDialog.querySelector('iframe')?.remove();
+    sceneButton.focus();
+  });
   function applySeed() {
     stopSpin(); saving=false; notify(); $('reader-look-name').value=seed?.name || '';
     try {
@@ -3724,6 +3876,7 @@ Loading…|加载中…|読み込み中…|불러오는 중…
     finally{saving=false;refresh();scheduleDraw();}
   };
   const stage=$('stage'), pointers=new Map();
+  stage.addEventListener('wardrobe-inspect',draw);
   new ResizeObserver(scheduleDraw).observe(stage);
   const centroid=()=>{
     const points=[...pointers.values()], [a,b]=points;
@@ -3759,6 +3912,16 @@ Loading…|加载中…|読み込み中…|불러오는 중…
   if (embedded) {
     Wardrobe.bindReaderFrameFit(height => send('tea-cosmetics-height', {height}));
   }
-  seed={gender:params.get('gender')};initializeLook(seed);refresh();
+  seed={gender:params.get('gender')};
+  if(!embedded){
+    const returned=new URLSearchParams(location.hash.slice(1)).get('look');
+    if(returned){
+      try{
+        const look=JSON.parse(returned);
+        if(['female','male'].includes(look?.gender) && look.recipe?.avatarIds?.outfit) seed=look;
+      }catch{}
+    }
+  }
+  initializeLook(seed);refresh();
   send('tea-wardrobe-ready');boot();loadItemDetails();
 })();

@@ -118,6 +118,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible
 @media (max-width: 900px) and (min-height: 560px) {
   .cosmetics-view .story-scroll { padding: 6px 6px max(6px, env(safe-area-inset-bottom)); }
 }
+/* In landscape the ordinary wardrobe can scroll through a tall item list. Its scene dialog fits under the reader toolbar. */
+@media (max-height: 559px) {
+  .app-shell.cosmetics-view.login-scenes-open { height: 100dvh; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+  .cosmetics-view.login-scenes-open .story-scroll { min-height: 0; overflow: hidden; padding: 4px 6px; }
+  .cosmetics-view.login-scenes-open #cosmetics-frame { height: 100% !important; min-height: 0; }
+}
 /* The wardrobe's expand button (phones only) hides the reader's bars and gives it the screen. */
 .app-shell.cosmetics-view.wardrobe-expanded { grid-template-rows: minmax(0, 1fr); }
 .app-shell.cosmetics-view.wardrobe-expanded > .topbar { display: none; }
@@ -127,3 +133,10 @@ body:has(.cosmetics-view.wardrobe-inspecting) { overflow: hidden; }
 @media (max-width: 600px) {
   .player-appearance-dialog { border-radius: 0; }
 }
+.settings-popover:has(.scene-merlin-settings) { max-height: calc(100dvh - 72px); overflow-y: auto; }
+.settings-popover .scene-merlin-settings { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.settings-popover .scene-merlin-settings .setting-row { display: grid; gap: 4px; }
+.settings-popover .scene-merlin-settings select { max-width: 100%; min-width: 0; }
+.settings-popover .scene-merlin-settings .file { position: relative; width: fit-content; padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--button-radius); color: var(--ink); background: var(--control); cursor: pointer; }
+.settings-popover .scene-merlin-settings .file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.settings-popover .scene-merlin-settings .file:focus-within { outline: 2px solid var(--accent); }

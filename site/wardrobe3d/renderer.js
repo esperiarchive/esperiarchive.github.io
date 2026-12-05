@@ -40,8 +40,41 @@ void main(){
   outColor = vec4(vEyeDepth,0,0,1);
 }`;
 
+const LOGIN_PROBE = `
+uniform vec4 _LoginFillAmbient, _LoginFillDirection;
+vec3 LoginProbe(vec3 normal, vec3 materialProbe) {
+  if (_LoginFillAmbient.w == 0.) return materialProbe;
+  return _LoginFillAmbient.w * (_LoginFillAmbient.rgb + vec3(1., .91, .79) * max(0., dot(normal, _LoginFillDirection.xyz)));
+}`;
+
+const LOGIN_LAMPS = `
+uniform float _LoginLampCount, _LoginLampLimit;
+uniform vec4 _LoginCorners;
+uniform vec4 _LoginLookTint;
+float LoginCornerFactor(vec2 screen){
+  if(_LoginCorners.z<=0.)return 1.;
+  vec2 cameraUV=vec2(screen.x,1.-screen.y);
+  return pow(clamp(1.-distance(cameraUV,_LoginCorners.xy)/max(.0001,1.-_LoginCorners.w),0.,1.),_LoginCorners.z);
+}
+uniform vec4 _LoginLampPosition[8], _LoginLampColor[8], _LoginLampDirection[8];
+vec3 LoginLampLight(vec3 position,vec3 normal){
+  vec3 sum=vec3(0);
+  for(int i=0;i<int(_LoginLampCount);i++){
+    vec4 lamp=_LoginLampPosition[i],cone=_LoginLampDirection[i],color=_LoginLampColor[i];
+    vec3 delta=lamp.xyz-position;
+    float distance2=max(dot(delta,delta),.0001);
+    vec3 L=delta*inversesqrt(distance2);
+    float fade=clamp((1.-distance2/(lamp.w*lamp.w))/.36,0.,1.);
+    float spot=cone.w<0.?1.:clamp((dot(-L,cone.xyz)-cone.w)/max(.001,color.w-cone.w),0.,1.);
+    sum+=color.rgb*(fade*spot*spot*max(dot(normal,L),0.)/distance2);
+  }
+  // The city uses very intense, short-range spotlights. Roll off their combined
+  // diffuse response while preserving the lamp colour on faces and costumes.
+  if (_LoginLampLimit > 0.) sum /= 1. + max(sum.r, max(sum.g, sum.b)) / _LoginLampLimit;
+  return sum;
+}`;
 // AFKRecovered/PortraitLighting frag (gamma color space path), _PortraitLayerMode = 0.
-const LIT_FS = COMMON + `
+const LIT_FS = COMMON + LOGIN_LAMPS + LOGIN_PROBE + `
 in vec2 vUv; in vec2 vUv1; in vec3 vNormal; in vec3 vWorld; in float vEyeDepth;
 uniform sampler2D _MainTex, _MiscMap, _Mask, _MAKEUP_Tex, _ProbeLinearDepth;
 uniform float _MAKEUP, _ProbeSkin, _Thickness, _SubsurfaceNormalDistortion, _ScatteringExp, _ScatteringScale;
@@ -58,6 +91,7 @@ void main(){
   vec4 tex = texture(_MainTex,vUv);
   vec3 base = FromSrgb(tex.rgb);
   base *= _Color.rgb;
+  if(_LoginLookTint.w>0.)base*=_LoginLookTint.rgb;
   if(_MAKEUP>0.0){ vec4 o=texture(_MAKEUP_Tex,vUv1); o.rgb=FromSrgb(o.rgb); base=mix(base,o.rgb,clamp(o.a*_MAKEUP,0.,1.)); }
   vec3 N = normalize(vNormal), L = normalize(_ProbeLightDirection.xyz);
   // Orthographic: V = UNITY_MATRIX_V[2].xyz (third row of the view matrix).
@@ -110,10 +144,11 @@ void main(){
     result += clamp(edge*tint,0.,1.)*direct*_ProbeRim;
   }
   result += misc.r*_EmissionColor.rgb*_ProbeEmission;
-  result += max(_ProbeSH.rgb,vec3(0))*_LightProbWeight*base;
+  result += LoginProbe(N,max(_ProbeSH.rgb,vec3(0)))*_LightProbWeight*base;
+  result += base*LoginLampLight(vWorld,N);
   result += indirectSpec;
   result = max(result,vec3(0))*(1.-_ProbeGlobalFactor*_GlobalColorFactorWeight);
-  result = ToSrgb(result);
+  result = ToSrgb(result*LoginCornerFactor(gl_FragCoord.xy/uResolution));
   float alphaOut = tex.a*_Color.a;
   if(_ALPHATEST>.5 && alphaOut-_Cutoff<0.0) discard;
   if(_ProbeForceOpaque>.5) alphaOut = 1.;
@@ -121,12 +156,14 @@ void main(){
 }`;
 
 // AFK/Avatar Surface (unlit texture x tint), gamma color space: raw output.
-const SURFACE_FS = `#version 300 es
-precision highp float;
+const SURFACE_FS = COMMON + LOGIN_LAMPS + `
 in vec2 vUv; in vec2 vUv1; in vec3 vNormal; in vec3 vWorld; in float vEyeDepth;
 uniform sampler2D _MainTex; uniform vec4 _Color; uniform float _ALPHATEST, _Cutoff;
+uniform vec2 uResolution;
 out vec4 outColor;
-void main(){ vec4 c=texture(_MainTex,vUv)*_Color; if(_ALPHATEST>.5 && c.a-_Cutoff<0.0) discard; outColor=c; }`;
+void main(){ vec4 c=texture(_MainTex,vUv)*_Color; if(_ALPHATEST>.5 && c.a-_Cutoff<0.0) discard;
+  if(_LoginLookTint.w>0. || _LoginCorners.z>0.)c.rgb=ToSrgb(FromSrgb(c.rgb)*mix(vec3(1.),_LoginLookTint.rgb,_LoginLookTint.w)*LoginCornerFactor(gl_FragCoord.xy/uResolution));
+  outColor=c; }`;
 
 const SHADERS = { 'AFKRecovered/PortraitLighting': 'lit', 'AFK/Avatar Surface': 'surface' };
 
