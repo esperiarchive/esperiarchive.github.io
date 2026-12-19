@@ -289,9 +289,20 @@
 .reader-embedded .results-heading .color-swatches{gap:5px}
 .reader-embedded .results-heading .color-swatch{width:28px;height:28px}
 @media(max-width:760px){
-  /* Phones: the colours take a full-width line under the title and sort. */
-  .reader-embedded.reader-fit .results-heading{flex-wrap:wrap}
-  .reader-embedded.reader-fit .results-heading>.color-options{order:3;flex:1 1 100%;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto}
+  /* Keep the part and its colours together. Long palettes scroll within the row. */
+  .reader-embedded.reader-fit .results-heading>.color-options{flex:1 1 65px;min-width:65px;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;padding:2px}
+  .reader-embedded.reader-fit .results-heading .color-swatches{flex:none}
+  .reader-embedded.reader-fit .results-heading>div:first-child{align-items:center}
+  .reader-embedded.reader-fit .results-heading>.sort-controls{flex:none;margin-left:auto}
+}
+@media(max-width:449px){
+  /* Keep the native, labelled menu, with a compact sort icon for longer palettes. */
+  .results-heading:has(.color-swatch:nth-child(4)) .sort-controls{position:relative}
+  .results-heading:has(.color-swatch:nth-child(4)) .sort-controls::after{content:"⇅";position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font:20px system-ui;color:var(--ink)}
+  .reader-embedded .results-heading:has(.color-swatch:nth-child(4)) #sort-combined{appearance:none;width:34px;height:32px;color:transparent}
+}
+@media(max-width:359px){
+  .reader-embedded.reader-fit .results-heading:has(>.color-options:not([hidden]))>div:first-child>span{display:none}
 }
 
 
