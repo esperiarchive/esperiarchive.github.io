@@ -1011,6 +1011,7 @@
     "season-6/reputation/16010527": {"path":"stories/tower-of-memory/invisible-animal"},
     "season-6/reputation/16010528": {"path":"stories/tower-of-memory/tails-of-farewell"},
     "season-8/side/18010601": {"path":"stories/veil-of-memories/raven-whispers"},
-    "special-events/starry/23": {"path":"stories/special-events/esperian-case-files"}
+    "special-events/starry/23": {"path":"stories/special-events/esperian-case-files"},
+    "season-8/exploration/18010352": {"path":"stories/veil-of-memories/death-orb"}
   }};
 });

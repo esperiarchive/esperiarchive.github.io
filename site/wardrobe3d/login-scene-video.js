@@ -8,7 +8,11 @@ const LoginSceneVideo = {
       const width = Math.round(height * 16 / 18) * 2;
       if (width > maxWidth) continue;
       const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
-      const level = blocks <= 8192 ? '28' : blocks <= 8704 ? '2A' : blocks <= 22080 ? '32' : '33';
+      // H.264 limits both picture size and macroblocks per second (1080p60 needs
+      // level 4.2; 4K60 needs 5.2). Keep the existing resolution choices available.
+      const level = [[8192,245760,'28'],[8704,522240,'2A'],[22080,589824,'32'],[36864,983040,'33'],[36864,2073600,'34']]
+        .find(([picture,rate])=>blocks<=picture && blocks*fps<=rate)?.[2];
+      if(!level)continue;
       for (const profile of ['6400', '4D00', '42E0']) {
         const config = {codec: 'avc1.' + profile + level, width, height, framerate: fps,
           bitrate: Math.round(width * height * fps * .25), avc: {format: 'avc'}, latencyMode: 'quality'};

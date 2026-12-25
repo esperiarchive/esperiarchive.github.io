@@ -2440,6 +2440,16 @@ void 0;
     "jp": "未完成のプロフィールです。ユニット{n}はゲームデータで無効になっています。取得済みの経歴と会話を表示します。スキルとステータスは未取得です。",
     "kr": "미완성 프로필입니다. 유닛 {n}은 게임 데이터에서 비활성화되어 있습니다. 확보한 전기와 대사를 표시하며 스킬과 속성은 아직 없습니다."
   },
+  "Only dialogue is available for this character so far.": {
+    "cn": "目前仅收录了该角色的对白。",
+    "jp": "現在、このキャラクターのセリフのみを収録しています。",
+    "kr": "현재 이 영웅의 대사만 확인할 수 있습니다."
+  },
+  "Story Dialogue": {
+    "cn": "剧情对白",
+    "jp": "ストーリーのセリフ",
+    "kr": "스토리 대사"
+  },
   "Preview profile. Not recovered yet: {fields}.": {
     "cn": "预览档案。尚未取得：{fields}。",
     "jp": "プレビューです。未取得の項目：{fields}。",
@@ -4680,7 +4690,8 @@ void 0;
     "season-6/reputation/16010527": {"path":"stories/tower-of-memory/invisible-animal"},
     "season-6/reputation/16010528": {"path":"stories/tower-of-memory/tails-of-farewell"},
     "season-8/side/18010601": {"path":"stories/veil-of-memories/raven-whispers"},
-    "special-events/starry/23": {"path":"stories/special-events/esperian-case-files"}
+    "special-events/starry/23": {"path":"stories/special-events/esperian-case-files"},
+    "season-8/exploration/18010352": {"path":"stories/veil-of-memories/death-orb"}
   }};
 });
 
@@ -4991,7 +5002,7 @@ void 0;
     "2662": {"slug":"senea","interactions":{"ep8/herohub_story_18411060":{"slug":"senea"},"ep8/herohub_story_18411180":{"slug":"senea-heart-to-heart"},"mn/herohub_story_10415800":{"slug":"senea-and-ludovic"},"mn/herohub_story_10415811":{"slug":"idle-dialogue"},"mn/herohub_story_10415812":{"slug":"idle-dialogue-2"}}},
     "2666": {"slug":"estrilda","interactions":{"ep8/herohub_story_18411040":{"slug":"estrilda"},"ep8/herohub_story_18411090":{"slug":"estrilda-heart-to-heart"},"ep8/herohub_story_18411110":{"slug":"thane-and-estrilda"},"ep8/herohub_story_18411130":{"slug":"estrilda-and-thane"},"mn/herohub_story_10415801":{"slug":"gwyneth-and-estrilda"},"mn/herohub_story_10415817":{"slug":"idle-dialogue"},"mn/herohub_story_10415818":{"slug":"idle-dialogue-2"}}},
     "2667": {"slug":"tephesia","interactions":{"ep8/herohub_story_18411150":{"slug":"tephesia"},"ep8/herohub_story_18411170":{"slug":"tephesia-heart-to-heart"},"ep8/herohub_story_18411190":{"slug":"tephesia-heart-to-heart-2"},"mn/herohub_story_10415806":{"slug":"eryndor-and-tephesia"},"mn/herohub_story_10415819":{"slug":"idle-dialogue"},"mn/herohub_story_10415820":{"slug":"idle-dialogue-2"}}},
-    "2668": {"slug":"grezhul-incomplete","interactions":{"mn/herohub_story_10415809":{"slug":"thoran-and-grezhul-incomplete"},"mn/herohub_story_10415821":{"slug":"idle-dialogue"},"mn/herohub_story_10415822":{"slug":"idle-dialogue-2"}}},
+    "2668": {"slug":"grezhul","interactions":{"mn/herohub_story_10415809":{"slug":"thoran-and-grezhul"},"mn/herohub_story_10415821":{"slug":"idle-dialogue"},"mn/herohub_story_10415822":{"slug":"idle-dialogue-2"}}},
     "2669": {"slug":"thane","interactions":{"ep8/herohub_story_18411050":{"slug":"thane"},"ep8/herohub_story_18411110":{"slug":"thane-and-estrilda"},"ep8/herohub_story_18411120":{"slug":"thane-heart-to-heart"},"ep8/herohub_story_18411130":{"slug":"estrilda-and-thane"},"ep8/herohub_story_18411140":{"slug":"thane-heart-to-heart-2"},"ep8/herohub_story_18411160":{"slug":"baden-and-thane"},"mn/herohub_story_10415804":{"slug":"niru-and-thane"},"mn/herohub_story_10415815":{"slug":"idle-dialogue"},"mn/herohub_story_10415816":{"slug":"idle-dialogue-2"}}},
     "2670": {"slug":"baden","interactions":{"ep8/herohub_story_18411200":{"slug":"baden"},"mn/herohub_story_10415803":{"slug":"lorsan-and-baden"},"mn/herohub_story_10415813":{"slug":"idle-dialogue"},"mn/herohub_story_10415814":{"slug":"idle-dialogue-2"}}},
     "2766": {"slug":"sylphira","interactions":{"mn/herohub_story_10415763":{"slug":"dionel-and-sylphira"},"mn/herohub_story_10415775":{"slug":"idle-dialogue"},"mn/herohub_story_10415776":{"slug":"idle-dialogue-2"}}},
@@ -4999,10 +5010,15 @@ void 0;
     "2768": {"slug":"lamentis","interactions":{"mn/herohub_story_10415767":{"slug":"berial-and-lamentis"},"mn/herohub_story_10415781":{"slug":"idle-dialogue"},"mn/herohub_story_10415782":{"slug":"idle-dialogue-2"}}},
     "2769": {"slug":"voracia","interactions":{"mn/herohub_story_10415769":{"slug":"gerda-and-voracia"},"mn/herohub_story_10415785":{"slug":"idle-dialogue"},"mn/herohub_story_10415786":{"slug":"idle-dialogue-2"}}},
     "2770": {"slug":"karma","interactions":{"mn/herohub_story_10415772":{"slug":"karma-and-gunnar"},"mn/herohub_story_10415791":{"slug":"idle-dialogue"},"mn/herohub_story_10415792":{"slug":"idle-dialogue-2"}}},
+    "2896": {"slug":"elphira-incomplete","interactions":{}},
+    "2897": {"slug":"tolan-incomplete","interactions":{}},
+    "2907": {"slug":"calix-incomplete","interactions":{}},
+    "2909": {"slug":"veyra-incomplete","interactions":{}},
     "2965": {"slug":"aster","interactions":{"mn/herohub_story_10415802":{"slug":"aster-and-elijah-and-lailah"},"mn/herohub_story_10415823":{"slug":"idle-dialogue"},"mn/herohub_story_10415824":{"slug":"idle-dialogue-2"}}},
     "2966": {"slug":"marene","interactions":{"mn/herohub_story_10415805":{"slug":"marene-and-aurora"},"mn/herohub_story_10415825":{"slug":"idle-dialogue"},"mn/herohub_story_10415826":{"slug":"idle-dialogue-2"}}},
     "2967": {"slug":"aneva","interactions":{"mn/herohub_story_10415807":{"slug":"aliceth-and-aneva"},"mn/herohub_story_10415827":{"slug":"idle-dialogue"},"mn/herohub_story_10415828":{"slug":"idle-dialogue-2"}}},
     "2968": {"slug":"sherlock-holmes","interactions":{"mn/herohub_story_10415808":{"slug":"sherlock-holmes-and-zorya"},"mn/herohub_story_10415829":{"slug":"idle-dialogue"},"mn/herohub_story_10415830":{"slug":"idle-dialogue-2"}}},
+    "2969": {"slug":"brock","interactions":{"mn/herohub_story_10415810":{"slug":"brock-and-alsa"},"mn/herohub_story_10415831":{"slug":"idle-dialogue"},"mn/herohub_story_10415832":{"slug":"idle-dialogue-2"}}},
     "unit:32": {"slug":"atalanta","interactions":{"mn/herohub_story_10415052":{"slug":"idle-dialogue"},"mn/herohub_story_10415053":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415353":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415354":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415521":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415522":{"slug":"idle-dialogue-6"},"mn3/herohub_story_10414050":{"slug":"chippy-and-atalanta"},"mn3/herohub_story_10414100":{"slug":"atalanta-and-valen"},"mn3/herohub_story_10414160":{"slug":"atalanta-and-fay"}}},
     "unit:41": {"slug":"bryon","interactions":{"mn/herohub_story_10415104":{"slug":"idle-dialogue"},"mn/herohub_story_10415105":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415413":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415414":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415585":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415586":{"slug":"idle-dialogue-6"},"mn/herohub_story_10415700":{"slug":"ravion-and-bryon"},"mn2/herohub_story_10412011":{"slug":"hammie-and-bryon-and-lorsan"},"mn2/herohub_story_10412150":{"slug":"hammie-and-bryon"},"mn2/herohub_story_10413030":{"slug":"hammie-and-chippy-and-bryon"},"mn2/herohub_story_10413070":{"slug":"lorsan-and-bryon"},"mn2/herohub_story_10413110":{"slug":"lorsan-and-bryon-heart-to-heart"}}},
     "unit:46": {"slug":"florabelle","interactions":{"mn/herohub_story_10415106":{"slug":"idle-dialogue"},"mn/herohub_story_10415107":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415415":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415416":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415587":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415588":{"slug":"idle-dialogue-6"},"mn2/herohub_story_10413010":{"slug":"florabelle-and-hewynn"},"mn2/herohub_story_10413020":{"slug":"lorsan-and-florabelle-and-lyca"},"mn2/herohub_story_10413130":{"slug":"florabelle-and-lorsan"}}},
@@ -5015,7 +5031,7 @@ void 0;
     "unit:72": {"slug":"natsu","interactions":{}},
     "unit:34": {"slug":"silvina","interactions":{"mn/herohub_story_10415136":{"slug":"idle-dialogue"},"mn/herohub_story_10415137":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415451":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415452":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415629":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415630":{"slug":"idle-dialogue-6"},"mn/herohub_story_10415667":{"slug":"silvina-and-isabella"}}},
     "unit:149": {"slug":"taichi-and-agumon","interactions":{}},
-    "unit:3": {"slug":"thoran","interactions":{"mn/herohub_story_10415124":{"slug":"idle-dialogue"},"mn/herohub_story_10415125":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415345":{"slug":"thoran-and-viperian"},"mn/herohub_story_10415435":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415436":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415611":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415612":{"slug":"idle-dialogue-6"},"mn/herohub_story_10415699":{"slug":"ravion-and-thoran"},"mn/herohub_story_10415809":{"slug":"thoran-and-grezhul-incomplete"}}},
+    "unit:3": {"slug":"thoran","interactions":{"mn/herohub_story_10415124":{"slug":"idle-dialogue"},"mn/herohub_story_10415125":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415345":{"slug":"thoran-and-viperian"},"mn/herohub_story_10415435":{"slug":"idle-dialogue-3"},"mn/herohub_story_10415436":{"slug":"idle-dialogue-4"},"mn/herohub_story_10415611":{"slug":"idle-dialogue-5"},"mn/herohub_story_10415612":{"slug":"idle-dialogue-6"},"mn/herohub_story_10415699":{"slug":"ravion-and-thoran"},"mn/herohub_story_10415809":{"slug":"thoran-and-grezhul"}}},
     "unit:150": {"slug":"yamato-and-gabumon","interactions":{}},
     "unit:94": {"slug":"zandrok","interactions":{"mn/herohub_story_10415697":{"slug":"idle-dialogue"},"mn/herohub_story_10415698":{"slug":"idle-dialogue-2"},"mn/herohub_story_10415703":{"slug":"kafra-and-zandrok"}}}
   }};

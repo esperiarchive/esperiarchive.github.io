@@ -1,9 +1,7 @@
 /* The 2D studio stylesheet supplies the reader shell, catalogue and controls. */
-.beta {color:var(--accent);border:1px solid var(--line);border-radius:3px;padding:2px 6px;font-size:calc(11px * var(--wardrobe-text,1));white-space:nowrap}
-
 .reader-fit .preview-panel > .model-stage {flex:1 1 0}
 .model-stage {position:relative;min-height:180px;display:grid;place-items:center;overflow:hidden;
-  container-type:size;margin:10px -8px 0;border-radius:6px;cursor:grab;touch-action:none}
+  container-type:size;margin:0 -8px;border-radius:6px;cursor:grab;touch-action:none}
 :root:not(.reader-fit) .model-stage {height:clamp(260px,55vw,480px)}
 .model-stage:active {cursor:grabbing}
 .model-stage[data-bg=dark], [data-backdrop=dark] {background:radial-gradient(ellipse at 50% 40%,#303030,#080808)}
@@ -11,10 +9,9 @@
 .model-stage[data-bg=clear], [data-backdrop=clear] {background:repeating-conic-gradient(#242424 0% 25%,#393939 0% 50%) 0 0 / 24px 24px}
 .frame {position:absolute;inset:0}
 .frame canvas {position:absolute;inset:0;width:100%;height:100%}
-.model-stage .gender-switch {position:absolute;top:8px;left:8px}
 .model-stage .preview-actions {position:absolute;top:8px;right:8px;z-index:5;display:flex;align-items:center;gap:6px}
 .preview-actions .fullscreen-toggle {position:static}
-.model-stage #login-scenes {height:40px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel-strong);color:var(--ink);font:inherit;cursor:pointer}
+.model-stage #login-scenes {height:38px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel-strong);color:var(--ink);font:inherit;font-size:calc(14px * var(--wardrobe-text,1));cursor:pointer}
 .wardrobe-preview-dialog .preview-actions {display:none}
 #scene-preview[open] {box-sizing:border-box;position:fixed;inset:0;display:flex;flex-direction:column;margin:auto;padding:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;background:var(--bg);color:var(--ink)}
 .scene-dialog-head {box-sizing:border-box;width:min(100%,1240px);margin:0 auto;display:flex;align-items:center;justify-content:space-between;padding:12px clamp(12px,3vw,28px);border-bottom:1px solid var(--line)}
@@ -37,14 +34,13 @@
 @media (min-width:761px) {
   .reader-embedded .preview-panel .poses button {padding-inline:var(--pose-padding,10px)}
 }
-.history :is(#front,#back) {font-size:12px;padding:5px 10px}
 #detail-description {white-space:pre-line;overflow-wrap:anywhere}
 .reader-fit .item-grid:empty {display:none}
 #cut,.seg {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-#cut,.note {font-size:calc(12px * var(--wardrobe-text,1));color:var(--muted)}
+#cut,.note {font-size:calc(14px * var(--wardrobe-text,1));color:var(--muted)}
 #cut {margin-bottom:8px}
-.seg button {font-size:calc(12px * var(--wardrobe-text,1));padding:6px 10px}
-.seg button[aria-pressed=true] {background:var(--accent);color:var(--accent-ink)}
+.seg button {font-size:calc(14px * var(--wardrobe-text,1));padding:6px 10px}
+.seg button[aria-pressed=true] {background:rgba(var(--accent-rgb),.14);border-color:rgba(var(--accent-rgb),.6)}
 .note {margin:8px 0}
 @media (max-width:760px) {
   .model-stage {grid-column:1/-1;min-height:0;margin:0}

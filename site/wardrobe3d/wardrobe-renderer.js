@@ -15,7 +15,10 @@ const W3DFormats = {
       s.onerror = () => reject(new Error('Could not load the texture decoder')); document.head.append(s);
     }).catch(error => { this.basis = null; throw error; });
   },
-  loadMeshopt() { return this.meshopt ||= import(W3D_LIB + 'meshopt_decoder.js').then(async m => { await m.MeshoptDecoder.ready; return m.MeshoptDecoder; }); },
+  loadMeshopt() { return this.meshopt ||= import(W3D_LIB + 'meshopt_decoder.js').then(async m => { await m.MeshoptDecoder.ready; return m.MeshoptDecoder; }).catch(error => { this.meshopt = null; throw error; }); },
+  // Start both decoders while the catalog and scene download, rather than when the first part arrives.
+  // A failure here is reported again, and retried, at first use.
+  warm() { this.loadBasis().catch(() => {}); this.loadMeshopt().catch(() => {}); },
   // The best GPU format this browser takes; ?tex=rgba forces uncompressed upload (for comparisons).
   target(gl, M) {
     // Texture extensions must be enabled on each new WebGL context.

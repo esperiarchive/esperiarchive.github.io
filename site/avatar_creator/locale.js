@@ -11,6 +11,7 @@ Hearts|爱心|ハート|하트
 Fireworks|烟花|花火|불꽃놀이
 Golden pattern|金色纹样|金色の模様|황금빛 문양
 3D Beta|3D 测试版|3D ベータ|3D 베타
+Profile|个人资料|プロフィール|프로필
 This look needs the 3D wardrobe. Start a new 2D look to edit.|此造型需要 3D 衣橱。请新建 2D 造型。|このスタイルには3D衣装室が必要です。新しい2Dスタイルを作成してください。|이 외형은 3D 옷장이 필요합니다. 새 2D 외형을 만들어 주세요.
 Merlin's Wardrobe|梅林的衣橱|マーリンのワードローブ|멀린의 옷장
 Preview and combine cosmetics for Merlin.|预览并搭配梅林的装扮。|マーリンの衣装をプレビューして組み合わせましょう。|멀린의 외형을 미리 보고 조합하세요.
@@ -230,7 +231,9 @@ Build: {name}|体型：{name}|体型：{name}|체형: {name}
     // The reader's font-size setting, as a multiplier (1 outside the reader).
     function textScale(){return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--wardrobe-text'))||1;}
     function fitLabels(labels){
-      const scale=textScale(),maximum=12*scale,minimum=9*scale;
+      // The reader's desktop cards have room for its usual text size; phones fit three or four columns.
+      const roomy=document.documentElement.classList.contains('reader-embedded')&&!matchMedia('(max-width: 760px)').matches;
+      const scale=textScale(),maximum=(roomy?14:12)*scale,minimum=(roomy?13:9)*scale;
       const updates=Array.from(labels,label=>{
         const style=getComputedStyle(label);
         const available=label.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-1;

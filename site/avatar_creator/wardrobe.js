@@ -132,9 +132,27 @@
     set(false);
     return set;
   }
-  // Reuse the live stage in a modal: no second renderer, asset downloads or image capture.
+  // What stays on the page while the live stage is in the dialog: the same box, picture and switches.
+  function stillStage(stage){
+    const still=stage.cloneNode(true),live=stage.querySelectorAll('*');
+    still.removeAttribute('id');still.setAttribute('aria-hidden','true');still.style.height=stage.offsetHeight+'px';
+    still.querySelectorAll('*').forEach((copy,index)=>{
+      const original=live[index];
+      if(copy.id){
+        // Rules written for an id apply to the live part only, so keep how it looks now.
+        const style=getComputedStyle(original);
+        for(const name of style)copy.style.setProperty(name,style.getPropertyValue(name));
+        // Its computed text colour would override the children's own.
+        copy.style.removeProperty('-webkit-text-fill-color');copy.removeAttribute('id');
+      }
+      if(original.localName==='canvas'&&original.width&&original.height)copy.getContext('2d').drawImage(original,0,0);
+    });
+    return still;
+  }
+  // A larger view that works like the story's portraits. It reuses the live stage:
+  // no second renderer, asset downloads or image capture.
   function bindPreviewFullscreen(stage,report,controls=[]){
-    const root=document.documentElement,dialog=document.createElement('dialog');
+    const root=document.documentElement,main=document.querySelector('main'),dialog=document.createElement('dialog');
     dialog.className='wardrobe-preview-dialog';dialog.setAttribute('aria-label','Full screen');
     const button=(label,text,cls)=>{
       const b=document.createElement('button');b.type='button';b.className=cls;
@@ -142,7 +160,9 @@
     };
     const open=button('Full screen','','fullscreen-toggle');
     open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
-    const close=button('Close full screen','×','preview-close');
+    const close=button('Close full screen','','preview-close');
+    close.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5 19 19M19 5 5 19"/></svg>';
+    const caption=document.createElement('span'),footer=document.createElement('div');footer.className='preview-footer';
     const actions=document.createElement('div');actions.className='preview-fullscreen-controls';
     for(const [original,label,text] of controls){
       const proxy=button(label,text,'');proxy.onclick=()=>original.click();
@@ -150,7 +170,7 @@
       new MutationObserver(sync).observe(original,{attributes:true,attributeFilter:['disabled']});
       actions.append(proxy);
     }
-    dialog.append(close,actions);document.body.append(dialog);
+    footer.append(actions,caption);dialog.append(close,footer);document.body.append(dialog);
     (stage.querySelector('.preview-actions') || stage).append(open);
     function resizeHost(expanded){
       // Let the reader size the iframe in this layout pass, before measuring the live canvas.
@@ -158,19 +178,58 @@
         new CustomEvent('tea-wardrobe-inspect',{cancelable:true,detail:{open:expanded}}));
       if(!handled)report(expanded);
     }
+    // The frame covers the window while the dialog is open; the page behind it keeps its place.
+    let heldAt='';
+    function holdPage(){
+      const host=window.frameElement,was=host?.getBoundingClientRect();
+      resizeHost(true);
+      if(was){
+        const now=host.getBoundingClientRect();
+        Object.assign(main.style,{position:'fixed',left:was.left-now.left+'px',top:was.top-now.top+'px',width:was.width+'px',height:was.height+'px'});
+      }
+      heldAt=innerWidth+'x'+innerHeight;
+    }
+    function releasePage(){
+      for(const name of ['position','left','top','width','height'])main.style[name]='';
+      resizeHost(false);
+    }
+    window.addEventListener('resize',()=>{
+      if(dialog.open&&heldAt!==innerWidth+'x'+innerHeight){releasePage();holdPage();}
+    });
     let placeholder=null;
     open.onclick=()=>{
       if(dialog.open)return;
-      resizeHost(true);
-      placeholder=document.createComment('wardrobe preview');stage.before(placeholder);
+      caption.textContent=document.getElementById('look-title').textContent;
+      placeholder=stillStage(stage);
+      holdPage();
+      stage.replaceWith(placeholder);
       dialog.prepend(stage);root.classList.add('wardrobe-inspecting');
       dialog.showModal();close.focus({preventScroll:true});
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:true}));
     };
     close.onclick=()=>dialog.close();
+    // A click on the character opens it and one outside closes it. Drags still turn or move the view.
+    let pressed=null;
+    stage.addEventListener('pointerdown',event=>{
+      pressed=event.isPrimary&&event.button===0&&!event.target.closest('button,input,label,.preview-top,.preview-actions')?{x:event.clientX,y:event.clientY}:null;
+    });
+    stage.addEventListener('pointermove',event=>{
+      if(pressed&&Math.hypot(event.clientX-pressed.x,event.clientY-pressed.y)>5)pressed=null;
+    });
+    stage.addEventListener('click',()=>{
+      const ready=pressed&&!stage.querySelector('canvas').hidden&&!open.closest('[inert]');pressed=null;
+      if(ready)open.click();
+    });
+    let outside=false;
+    const beyond=event=>{
+      const box=dialog.getBoundingClientRect();
+      return event.target===dialog&&(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom);
+    };
+    dialog.addEventListener('pointerdown',event=>{outside=beyond(event);});
+    dialog.addEventListener('click',event=>{if(outside&&beyond(event))dialog.close();});
     dialog.addEventListener('close',()=>{
       if(!placeholder)return;
-      resizeHost(false);
+      releasePage();
       placeholder.replaceWith(stage);placeholder=null;root.classList.remove('wardrobe-inspecting');
       stage.dispatchEvent(new CustomEvent('wardrobe-inspect',{detail:false}));
       open.focus({preventScroll:true});
@@ -187,12 +246,13 @@
       row.scrollLeft+=event.deltaY*unit;
     },{passive:false});
   }
-  // Phones caption the preview with the selected item, so the catalogue keeps its rows.
-  function placeItemDetail(detail,stage,media){
-    const home=detail.parentNode,next=detail.nextSibling;
+  // Phones caption the preview with the selected item, so the catalogue keeps its rows,
+  // and show the 2D/3D switch beside the page tabs, clear of the character.
+  function moveOnPhones(element,target,media){
+    const home=element.parentNode,next=element.nextSibling;
     const place=()=>{
-      if(media.matches)stage.append(detail);
-      else home.insertBefore(detail,next?.parentNode===home?next:null);
+      if(media.matches)target.append(element);
+      else home.insertBefore(element,next?.parentNode===home?next:null);
     };
     media.addEventListener('change',place);place();
   }
@@ -381,5 +441,5 @@
     const end=new Uint8Array(22),view=new DataView(end.buffer);view.setUint32(0,0x06054b50,true);view.setUint16(8,files.length,true);view.setUint16(10,files.length,true);view.setUint32(12,size,true);view.setUint32(16,offset,true);
     return new Blob([...chunks,...central,end],{type:'application/zip'});
   }
-  return {SLOTS,POSES,OPTIONAL,documentLang,expandCatalogueItem,expandCatalogue,mergeCatalogueDetails,itemDetailContent,bindReaderFrameFit,setupSortMenu,bindOptionsPanel,bindHorizontalWheel,placeItemDetail,bindExpand,bindPreviewFullscreen,libraryBase,categorySlot,itemCategory,browseCategories,replacePoseButtons,familyKey,sortRows,isBasicOutfit,randomLook,ITEM_DEPENDENCIES,normalize,key,label,createItemIndex,createIndex,parseRecipe,exportRecipe,conflicts,zip,crc32};
+  return {SLOTS,POSES,OPTIONAL,documentLang,expandCatalogueItem,expandCatalogue,mergeCatalogueDetails,itemDetailContent,bindReaderFrameFit,setupSortMenu,bindOptionsPanel,bindHorizontalWheel,moveOnPhones,bindExpand,bindPreviewFullscreen,libraryBase,categorySlot,itemCategory,browseCategories,replacePoseButtons,familyKey,sortRows,isBasicOutfit,randomLook,ITEM_DEPENDENCIES,normalize,key,label,createItemIndex,createIndex,parseRecipe,exportRecipe,conflicts,zip,crc32};
 });

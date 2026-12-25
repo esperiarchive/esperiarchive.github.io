@@ -88,6 +88,88 @@ function loginDecodeFrames(buffer, stride, encoding) {
   return buffer;
 }
 
+// Keep event/visibility indices discrete, but sample motion continuously. In particular,
+// the last idle sample leads back to the idle start, never into the click animation.
+function loginFrameSample(time,loop,end=null) {
+  time=Math.max(0,time);
+  const integer=Math.round(time);
+  if(Math.abs(time-integer)<1e-7)time=integer;
+  if(loop && time>=loop.end)time=loop.start+(time-loop.end)%(loop.end-loop.start);
+  if(end!==null)time=Math.min(time,end);
+  const frame=Math.floor(time),mix=time-frame;
+  const next=loop && frame+1>=loop.end?loop.start:end!==null?Math.min(frame+1,end):frame+1;
+  return {frame,next,mix};
+}
+
+// Older male outfits parent their arm chains under Neck; the scene export rig
+// parents them under Spine2. Match only that known hierarchy difference.
+function loginStageBone(bones,path) {
+  if(bones.has(path))return {bone:bones.get(path)};
+  const withoutNeck=path.replace(/\/Bip001 Neck(\/Bip001 [LR] Clavicle(?=\/|$))/,'$1');
+  const withNeck=path.replace(/(\/Bip001 [LR] Clavicle(?=\/|$))/,'/Bip001 Neck$1');
+  const mapped=withoutNeck!==path?withoutNeck:withNeck;
+  const bone=bones.get(mapped);if(!bone)return null;
+  const clavicle=/\/Bip001 [LR] Clavicle$/.test(path);
+  const neckPath=(withoutNeck!==path?path:mapped).replace(/\/Bip001 [LR] Clavicle(?:\/.*)?$/,'');
+  return {bone,neck:clavicle?bones.get(neckPath):null,inverse:withoutNeck!==path};
+}
+function loginMultiplyQuaternion(a,b) {
+  const [x,y,z,w]=a,[i,j,k,r]=b;
+  return [w*i+x*r+y*k-z*j,w*j-x*k+y*r+z*i,w*k+x*j-y*i+z*r,w*r-x*i-y*j-z*k];
+}
+
+// Split an affine transform into a rotation and a full stretch matrix. Retaining
+// the off-diagonal stretch preserves inherited shear and mirrored rig transforms.
+function loginAffineParts(m) {
+  const length=Math.hypot(m[0],m[1],m[2]);
+  if(length<1e-8)return null;
+  const x=[m[0]/length,m[1]/length,m[2]/length];
+  const dot=x[0]*m[4]+x[1]*m[5]+x[2]*m[6];
+  const y=[m[4]-dot*x[0],m[5]-dot*x[1],m[6]-dot*x[2]],n=Math.hypot(...y);
+  if(n<1e-8)return null;
+  for(let i=0;i<3;i++)y[i]/=n;
+  const z=[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+  const r=[...x,0,...y,0,...z,0,0,0,0,1],trace=r[0]+r[5]+r[10];
+  let q;
+  if(trace>0){const s=2*Math.sqrt(trace+1);q=[(r[6]-r[9])/s,(r[8]-r[2])/s,(r[1]-r[4])/s,s/4];}
+  else if(r[0]>r[5]&&r[0]>r[10]){const s=2*Math.sqrt(1+r[0]-r[5]-r[10]);q=[s/4,(r[4]+r[1])/s,(r[8]+r[2])/s,(r[6]-r[9])/s];}
+  else if(r[5]>r[10]){const s=2*Math.sqrt(1+r[5]-r[0]-r[10]);q=[(r[4]+r[1])/s,s/4,(r[9]+r[6])/s,(r[8]-r[2])/s];}
+  else{const s=2*Math.sqrt(1+r[10]-r[0]-r[5]);q=[(r[8]+r[2])/s,(r[9]+r[6])/s,s/4,(r[1]-r[4])/s];}
+  const stretch=[];
+  for(const c of [0,4,8])for(const axis of [x,y,z])stretch.push(axis[0]*m[c]+axis[1]*m[c+1]+axis[2]*m[c+2]);
+  return {q,stretch};
+}
+class LoginMatrixSampler {
+  constructor(motion,stride,tracks){
+    this.motion=motion;this.stride=stride;this.tracks=tracks;this.cache=new Map();this.output=new Float32Array(stride);
+  }
+  parts(frame){
+    if(!this.cache.has(frame))this.cache.set(frame,this.tracks.map(({offset})=>loginAffineParts(this.motion.subarray(frame*this.stride+offset,frame*this.stride+offset+16))));
+    return this.cache.get(frame);
+  }
+  sample(frame,next,mix){
+    const {motion:m,stride,output:out}=this,a=frame*stride,b=next*stride;
+    if(!mix||frame===next)return m.subarray(a,a+stride);
+    const left=this.parts(frame),right=this.parts(next);
+    for(const key of this.cache.keys())if(key!==frame&&key!==next)this.cache.delete(key);
+    out.set(m.subarray(a,a+stride));
+    this.tracks.forEach(({offset:o,visible},i)=>{
+      if(visible!==undefined&&(!m[a+visible]||!m[b+visible]))return;
+      let equal=true;for(let k=0;k<16;k++)if(m[a+o+k]!==m[b+o+k]){equal=false;break;}
+      if(equal)return;
+      if(!left[i]||!right[i]){for(let k=0;k<16;k++)out[o+k]=m[a+o+k]+(m[b+o+k]-m[a+o+k])*mix;return;}
+      const q=loginMixQuaternion(left[i].q,right[i].q,mix),r=composeTRS([0,0,0],q,[1,1,1]);
+      for(let c=0;c<3;c++)for(let row=0;row<3;row++){
+        let value=0;
+        for(let k=0;k<3;k++){const at=c*3+k,s=left[i].stretch[at]+(right[i].stretch[at]-left[i].stretch[at])*mix;value+=r[k*4+row]*s;}
+        out[o+c*4+row]=value;
+      }
+      for(let k=12;k<15;k++)out[o+k]=m[a+o+k]+(m[b+o+k]-m[a+o+k])*mix;
+    });
+    return out;
+  }
+}
+
 // Join only the audited idle tail. Click frames and the one-time opening stay untouched.
 function loginLoopTail(loop, visit) {
   if (!loop?.blend) return;
@@ -194,7 +276,9 @@ class SceneStage {
       k.frame,keys[i+1]?.frame??stage.frames));
     if (this.motion.length !== this.stride * stage.frames) throw new Error('motion.bin does not match stage.json');
     loginBlendStage(this.motion,this.stride,idleLoop);
+    this.rootSampler=new LoginMatrixSampler(this.motion,this.stride,[{offset:0}]);
     this.bones = new Map(stage.bones.map(b => [b.path, b]));
+    this.bindings = new Map();
     return stage;
   }
   // Use the scene's camera, light and grade on this renderer.
@@ -245,23 +329,41 @@ class SceneStage {
   root(frame) { const o = frame * this.stride; return this.motion.subarray(o, o + 16); }
   // Pose the selected look at a frame: the scene's bone rotations (and root motion) on the look's
   // own skeleton; bones the scene does not animate keep the look's Standing values.
-  setFrame(frame) {
+  setFrame(frame,next=frame,mix=0) {
     if(this.r.sceneUniforms)this.r.sceneUniforms._LoginLookTint=this.outfitTint[frame];
     const r = this.r, st = r.skeletonState; if (!st || !r.active) return;
     if (this.ownerFor !== st) {
       this.ownerFor = st; this.owner = new Map();
       for (const table of st.tables) for (const b of table) if (!this.owner.has(b.path)) this.owner.set(b.path, b);
     }
-    const m = this.motion, o = frame * this.stride, root = m.subarray(o, o + 16), world = new Map(), owner = this.owner;
+    const m = this.motion, o = frame * this.stride, n = next * this.stride;
+    const interpolate=mix>0 && frame!==next && this.stage.visible?.[next]!==0;
+    const root = this.rootSampler.sample(frame,next,interpolate?mix:0).subarray(0,16), world = new Map(), owner = this.owner;
+    const rotation = bone => {
+      const value=bone.track!==undefined?m.subarray(o+16+bone.track*10,o+26+bone.track*10):bone.value;
+      const q=Array.from(value.slice(3,7));
+      return interpolate && bone.track!==undefined?loginMixQuaternion(q,Array.from(m.subarray(n+19+bone.track*10,n+23+bone.track*10)),mix):q;
+    };
     const compute = path => {
       if (world.has(path)) return world.get(path);
       const b = owner.get(path); if (!b) return null;
       const k = st.poseIndex * 10, v = b.poses;
       let p = v ? v.slice(k, k + 3) : b.p, q = v ? v.slice(k + 3, k + 7) : b.r;
-      const s = v ? v.slice(k + 7, k + 10) : b.s, scene = this.bones.get(path);
+      if(!this.bindings.has(path))this.bindings.set(path,this.stage.retargetLegacyArms?loginStageBone(this.bones,path):this.bones.has(path)?{bone:this.bones.get(path)}:null);
+      const binding=this.bindings.get(path);
+      const s = v ? v.slice(k + 7, k + 10) : b.s, scene = binding?.bone;
       if (scene) {
         const value = scene.track !== undefined ? m.subarray(o + 16 + scene.track * 10, o + 26 + scene.track * 10) : scene.value;
         q = value.slice(3, 7); if (this.clipPositions.has(path)) p = value.slice(0, 3);
+        if(interpolate && scene.track!==undefined){
+          const other=m.subarray(n+16+scene.track*10,n+26+scene.track*10);
+          q=loginMixQuaternion(Array.from(q),Array.from(other.subarray(3,7)),mix);
+          if(this.clipPositions.has(path))p=p.map((v,i)=>v+(other[i]-v)*mix);
+        }
+        if(binding.neck){
+          const neck=rotation(binding.neck);
+          q=loginMultiplyQuaternion(binding.inverse?[-neck[0],-neck[1],-neck[2],neck[3]]:neck,q);
+        }
       }
       let local = composeTRS(p, q, s);
       if (st.adjustments?.has(path)) local = mat4.mul(local, st.adjustments.get(path));   // hair kept off collars

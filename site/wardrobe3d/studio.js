@@ -160,7 +160,8 @@
     const labels=buttons.reduce((width,button)=>width+button.getBoundingClientRect().width-padding,0);
     const gaps=(buttons.length-1)*parseFloat(getComputedStyle(poseRow).columnGap);
     const available=(poseRow.clientWidth-labels-gaps)/(2*buttons.length);
-    poseRow.style.setProperty('--pose-padding',Math.max(2,Math.min(10,Math.floor(available)))+'px');
+    // More poses than fit scroll sideways at the usual spacing instead of squeezing together.
+    poseRow.style.setProperty('--pose-padding',(available<4?8:Math.min(10,Math.floor(available)))+'px');
   }
   new ResizeObserver(fitPoseSpacing).observe(poseRow);
   document.fonts?.addEventListener('loadingdone',fitPoseSpacing);
@@ -279,12 +280,14 @@
     for (const [node, key] of staticLabels) node.nodeValue = tr(key);
     for (const [el, attr, key] of attributes) el.setAttribute(attr,tr(key));
     $('classic').hidden = !hasClassic;
-    $('classic').textContent = tr('2D version');
     $('classic').title = tr(seed?.recipe?.wardrobe3d ? 'Start a new 2D look' : '2D version');
     $('reader-use').disabled = !session || !renderer || lost || saving || committed !== revision;
     $('classic').disabled = saving;
+    $('reader-profile').disabled = !session || saving;
     $('login-scenes').disabled = !renderer || lost || saving || committed !== revision;
-    document.querySelector('.workspace').inert = saving || lost || !catalog || !view;
+    // Retry and the way back to 2D stay usable when the 3D preview cannot start.
+    const locked = saving || lost || !catalog || !view;
+    for (const el of document.querySelectorAll('#stage > :not(.preview-top), #genders, .look-title, #poses, #wardrobe')) el.inert = locked;
     $('reader-look-name').disabled = saving;
     notify(message,detail);
     $('status').textContent = failureKey ? tr(failureKey) + (failureDetail ? ' · ' + failureDetail : '') : '';
@@ -443,7 +446,7 @@
     });
     canvas.addEventListener('webglcontextrestored',()=>{if (canvas===$('view') && !closed) boot(true);});
     try {
-      renderer=new FullWardrobe(canvas);
+      renderer=new FullWardrobe(canvas);W3DFormats.warm?.();
       const opening=renderer.openCatalog(library3d.href);
       // The opening look's body is known already, so its poses needn't wait for the catalogue.
       if(gender) for(const body of new Set([gender,view?.outfitGender||gender])) renderer.posesOf(body).catch(()=>{});
@@ -455,6 +458,7 @@
       } else await applySeed();
     } catch(error){if(!closed && generation===bootGeneration){lost=true;showFailure('3D preview unavailable',error);refresh();}}
   }
+  $('reader-profile').onclick=()=>{ if (session && !saving) send('tea-wardrobe-profile'); };
   $('classic').onclick=()=>{
     const originalGender = seed?.gender === 'female' ? 'female' : 'male';
     const classicSeed=seed?.recipe?.wardrobe3d ? {gender:originalGender,recipe:{sourcePreset:'player_'+originalGender+'_default1'}} : seed;
@@ -541,7 +545,8 @@
   $('cross').onclick=()=>{view.cross=!view.cross;if(!view.cross)view.outfitGender=gender;update();};
   sort.onchange = () => { $('items').scrollTop=0; if (catalog && view) drawCatalogue(); };
   Wardrobe.bindHorizontalWheel($('categories'),matchMedia('(min-width:761px)'));
-  Wardrobe.placeItemDetail($('item-detail'),$('stage'),matchMedia('(max-width:760px)'));
+  Wardrobe.moveOnPhones($('item-detail'),$('stage'),matchMedia('(max-width:760px)'));
+  Wardrobe.moveOnPhones($('reader-editors'),document.querySelector('.intro'),matchMedia('(max-width:760px)'));
   // Phones can hide the reader's bars and the look-name row; the stage keeps the way back.
   const reportExpanded = expanded => send('tea-wardrobe-expand',{expanded});
   const setExpanded = Wardrobe.bindExpand($('expand'),matchMedia('(max-width:760px)'),reportExpanded);

@@ -20,7 +20,8 @@
   const canvas=$('view'), button=$('play'), select=$('looks'), file=$('file'), status=$('status'), loading=$('scene-loading');
   const choices=new Map();
   let renderer,stage,world,presets=[],phase='loading',epoch=0,last=-1,appearance=null,motionBody=null,frame=0,job=0;
-  let idleSeconds=0,environmentTime=0;
+  let idleSeconds=0,environmentTime=0,lastPaint=null;
+  let worldLoaded=Promise.resolve(),worldScene=Promise.resolve();
   const resolution=$('resolution'), renderSize=$('renderSize');
   let maxWidth=3840, highLighting='initial', lightingRequest;
   let videoConfigs=new Map(), exportJob=null;
@@ -90,7 +91,7 @@
   function restart(now){
     showLoading(null);
     phase=world.idleLoop.start?'opening':'idle';
-    waitSince=null;preparedFrame=-1;last=-1;idleSeconds=0;epoch=now;world.environmentElapsed=0;
+    waitSince=null;preparedFrame=-1;last=-1;idleSeconds=0;epoch=now;lastPaint=null;world.environmentElapsed=0;
     button.textContent=tr('Begin journey');controls(false);idleStatus();paint(now);
   }
   function error(e){
@@ -142,12 +143,22 @@
     const token=++job,look=choices.get(key),body=look.sel.outfitGender||look.gender;
     waitSince=null;preparedFrame=-1;
     phase='loading';controls(true);describe('Loading…');showLoading('Loading…');
-    if(motionBody!==body){await stage.load(folder,body,true,world.idleLoop,world.scene.assets,world.scene.animationEncoding);motionBody=body;}
-    if(scene.merlin){
+    // Merlin's outfit, Merlin's scene motion and the rest of the scene download side by side.
+    const outfit=scene.merlin?(async()=>{
       await renderer.useGender(look.gender,body);
       for(const flag of ['fillLegs','hairCollide','layerFitOn']) renderer[flag]=look.fit?.[flag]!==false;
       await renderer.select(look.sel,'standing');
-    }else renderer.active=[];
+    })():null;
+    outfit?.catch(()=>{}); // Awaited below, which reports the error.
+    await worldScene;
+    if(motionBody!==body){await stage.load(folder,body,true,world.idleLoop,world.scene.assets,world.scene.animationEncoding);motionBody=body;}
+    const lookup=world.scene.effects && stage.stage.post?.lookup && !stage.lookup
+      ? world.readTexture(stage.stage.post.lookup,{wrapU:'Clamp',wrapV:'Clamp'})
+        .then(texture=>{if(stage.lookup)renderer.gl.deleteTexture(texture);else stage.lookup=texture;})
+      : null;
+    lookup?.catch(()=>{});
+    if(outfit)await outfit;else renderer.active=[];
+    await worldLoaded;
     if(token!==job)return;
     if(scene.merlin && !renderer.active?.length) throw Error('This outfit could not be loaded.');
     const timeline=world.scene;
@@ -156,8 +167,9 @@
     stage.fullGrade=!!timeline.effects;
     if(timeline.effects || stage.stage.castLight)stage.options.light='scene';
     stage.attach();
+    world.nextFrame=0;world.frameMix=0;world.environmentElapsed=0;
     if(timeline.effects){
-      if(stage.stage.post?.lookup && !stage.lookup)stage.lookup=await world.readTexture(stage.stage.post.lookup,{wrapU:'Clamp',wrapV:'Clamp'});
+      await lookup;
       await Promise.all(world.effects.prepare(0));
     }
     renderer.beforeLit=(camera,list)=>{
@@ -189,19 +201,23 @@
     return lightingRequest;
   }
   function paint(now){
+    // After a long main-thread stall (the first shader build, a hidden tab), resume where
+    // the scene stopped instead of skipping ahead. Short hitches keep real time.
+    const gap=lastPaint===null?0:now-lastPaint;lastPaint=now;
     if(exportJob||phase==='loading'||phase==='preparing')return;
+    if(gap>100 && waitSince===null)epoch+=gap-1000/60;
     if(waitSince!==null){
       if(!world.effects.ready(frame))return;
       epoch+=Math.max(0,now-waitSince);waitSince=null;
     }
-    const s=world.scene,elapsed=Math.max(0,Math.floor((now-epoch)*s.fps/1000));
+    const s=world.scene,elapsed=Math.max(0,(now-epoch)*s.fps/1000);
     const loop=world.idleLoop;
     if(phase==='opening' && elapsed>=loop.start){phase='idle';idleStatus();}
     const waiting=phase==='opening'||phase==='idle';
-    frame=waiting?(elapsed<loop.end?elapsed:loop.start+(elapsed-loop.end)%(loop.end-loop.start)):
-      phase==='ended'?s.end:Math.min(s.end,s.click+elapsed);
+    const sample=waiting?loginFrameSample(elapsed,loop):loginFrameSample(phase==='ended'?s.end:s.click+elapsed,null,s.end);
+    frame=sample.frame;world.nextFrame=sample.next;world.frameMix=sample.mix;
     world.environmentElapsed=elapsed;
-    environmentTime=waiting?elapsed/s.fps:idleSeconds+(frame-s.click)/s.fps;
+    environmentTime=waiting?elapsed/s.fps:idleSeconds+(frame+sample.mix-s.click)/s.fps;
     if(world.effects && frame!==preparedFrame){
       preparedFrame=frame;Promise.all(world.effects.prepare(frame)).catch(e=>{phase='loading';controls(true);error(e);});
       // Keep the last complete frame on screen if a seek or a slow transfer outruns the lookahead.
@@ -217,7 +233,8 @@
       if(width>1920 && highLighting==='unavailable')label+=' · '+tr('using 1080p lighting');
       renderSize.textContent=label;
     }
-    if(last!==frame||resized){stage.setFrame(frame);renderer.render(false);last=frame;}
+    const position=frame+sample.mix;
+    if(last!==position||resized){stage.setFrame(frame,sample.next,sample.mix);renderer.render(false);last=position;}
     if(phase==='click'&&frame===s.end){phase='ended';controls(false);button.textContent=tr('Replay');describe('End');}
   }
   function tick(now){paint(now);requestAnimationFrame(tick);}
@@ -227,8 +244,9 @@
       const previousPhase=phase;
       idleSeconds=((waitSince??performance.now())-epoch)/1000;waitSince=null;preparedFrame=-1;phase='preparing';controls(true);describe('Starting…');
       try{
+        world.nextFrame=world.scene.click;world.frameMix=0;
         if(world.effects)await Promise.all(world.effects.prepare(world.scene.click));
-        phase='click';epoch=performance.now();button.textContent=tr('Entering…');paint(epoch);
+        phase='click';epoch=performance.now();lastPaint=null;button.textContent=tr('Entering…');paint(epoch);
       }catch(e){phase=previousPhase;controls(false);error(e);}
     }
     else if(phase==='ended')restart(performance.now());
@@ -236,13 +254,24 @@
   button.onclick=action;canvas.onclick=()=>{if(phase==='opening'||phase==='idle')action();};
   async function prepareVideoSizes(){
     const options=[...videoSize.options];
-    videoConfigs=await LoginSceneVideo.configurations(options.map(o=>Number(o.value)),world.scene.fps,maxWidth);
+    videoConfigs=new Map();
+    for(const fps of new Set([60,30,world.scene.fps])){
+      const sizes=options.map(o=>Number(o.value)).filter(h=>!videoConfigs.has(h));
+      for(const [height,config] of await LoginSceneVideo.configurations(sizes,fps,maxWidth))videoConfigs.set(height,config);
+    }
     for(const option of options)option.disabled=!videoConfigs.has(Number(option.value));
     if(!videoConfigs.has(Number(videoSize.value)) && videoConfigs.size)
       videoSize.value=String([...videoConfigs.keys()].pop());
     if(!videoConfigs.size)$('video-note').textContent=tr('H.264 video export is unavailable in this browser.');
     controls(!!exportJob||phase==='loading'||phase==='preparing');
   }
+  // Asking the browser which encoders it has holds the page for a few hundred milliseconds,
+  // so ask when the export panel is first opened rather than while the scene starts playing.
+  const exportPanel=document.querySelector('.video-export');
+  let videoSizes=null;
+  exportPanel.addEventListener('toggle',()=>{
+    if(exportPanel.open && world?.scene && !videoSizes)videoSizes=prepareVideoSizes().catch(e=>{videoSizes=null;error(e);});
+  });
   video.onclick=async()=>{
     const config=videoConfigs.get(Number(videoSize.value));
     if(exportJob||video.disabled||!config)return;
@@ -252,7 +281,8 @@
     music?.hold('export',true);
     controls(true);
     cancelVideo.hidden=false;cancelVideo.disabled=false;
-    const s=world.scene, idleEnd=world.environmentLoop?.end||world.idleLoop.end, count=idleEnd+s.end-s.click+1;
+    const s=world.scene, idleEnd=world.environmentLoop?.end||world.idleLoop.end;
+    const count=Math.ceil((idleEnd+s.end-s.click+1)*config.framerate/s.fps);
     const note=$('video-status');
     videoProgress.max=count;videoProgress.value=0;videoProgress.hidden=false;
     note.textContent=tr('Rendering video…');
@@ -263,15 +293,16 @@
       stage.setSize(config.width,config.height);
       renderSize.textContent=config.width+' × '+config.height;
       const render=async i=>{
-        const loop=world.idleLoop;world.environmentElapsed=i;
-        frame=i<idleEnd?(i<loop.end?i:loop.start+(i-loop.end)%(loop.end-loop.start)):s.click+i-idleEnd;
-        environmentTime=i/s.fps;
+        const time=i*s.fps/config.framerate;
+        const sample=time<idleEnd?loginFrameSample(time,world.idleLoop):loginFrameSample(s.click+time-idleEnd,null,s.end);
+        frame=sample.frame;world.nextFrame=sample.next;world.frameMix=sample.mix;world.environmentElapsed=time;
+        environmentTime=Math.min(time,idleEnd+s.end-s.click)/s.fps;
         if(world.effects){
           await Promise.all(world.effects.prepare(frame));
           if(!world.effects.ready(frame))throw Error('An animated effect could not be loaded.');
         }
         signal.throwIfAborted();
-        stage.setFrame(frame);renderer.render(false);
+        stage.setFrame(frame,sample.next,sample.mix);renderer.render(false);
         return capture();
       };
       const blob=await LoginSceneVideo.encode(config,count,render,n=>{videoProgress.value=n;},
@@ -404,6 +435,7 @@
       }
     }
     renderer=new FullWardrobe(canvas);renderer.sceneFootprints=true;
+    if(scene.merlin)W3DFormats.warm?.();
     stage=new SceneStage(renderer);world=new PalaceWorld(renderer);
     const draws=renderer.draws.bind(renderer);
     renderer.draws=view=>!scene.merlin||stage.stage?.visible?.[frame]===0?[]:draws(view);
@@ -417,7 +449,13 @@
       option.disabled=Number(option.value)*16/9>maxWidth;
       if(!option.disabled && option.value===params.get('resolution'))resolution.value=option.value;
     }
-    const [, , presetData, saved]=await Promise.all([world.load(folder,scene.idleLoopFrames,scene.idleBlendFrames,scene.worldManifest,scene.idleEnvironmentLoop),renderer.openCatalog(base),
+    // The scene keeps loading while the looks are read; dress() waits for the parts it needs.
+    let sceneKnown;
+    const manifestRead=new Promise(resolve=>sceneKnown=resolve);
+    worldLoaded=world.load(folder,scene.idleLoopFrames,scene.idleBlendFrames,scene.worldManifest,scene.idleEnvironmentLoop,sceneKnown);
+    worldLoaded.catch(()=>{}); // dress() reports it.
+    worldScene=Promise.race([manifestRead,worldLoaded]);
+    const [, presetData, saved]=await Promise.all([renderer.openCatalog(base),
       fetch(base+'scenes/presets.json').then(r=>{if(!r.ok)throw Error('Could not load wardrobe presets.');return r.json();}),localLooks()]);
     presets=presetData.presets;
     let initial;
@@ -433,6 +471,6 @@
       if(p.group===group&&p.gender==='female'&&p.option===1)initial ||= p.id;
     }
     await dress(initial || choices.keys().next().value);requestAnimationFrame(tick);
-    prepareVideoSizes().catch(error);
+    if(exportPanel.open)exportPanel.dispatchEvent(new Event('toggle'));
   }catch(e){error(e);}
 })();

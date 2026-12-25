@@ -15,10 +15,13 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
 layout(location=3) in uvec4 joints;
 layout(location=4) in vec4 weights;
+layout(location=5) in vec3 nextPosition;
 uniform mat4 vp, model, shadow, wardrobeLightVP;
 uniform sampler2D bones;
 uniform bool skinned, shadowPass;
 uniform vec3 positionCenter, positionScale;
+uniform vec3 nextPositionCenter, nextPositionScale;
+uniform float poseMix;
 out vec2 texcoord;
 out vec3 nrm, wardrobeShadowCoord, worldPosition;
 mat4 joint(uint i) {
@@ -29,7 +32,9 @@ mat4 joint(uint i) {
 void main() {
   mat4 world=model;
   if(skinned) world=(weights.x*joint(joints.x)+weights.y*joint(joints.y)+weights.z*joint(joints.z)+weights.w*joint(joints.w))/max(dot(weights,vec4(1)),.001);
-  vec4 p=world*vec4(positionCenter+position*positionScale,1); gl_Position=vp*(shadowPass?shadow*p:p);
+  vec3 local=positionCenter+position*positionScale;
+  if(poseMix>0.)local=mix(local,nextPositionCenter+nextPosition*nextPositionScale,poseMix);
+  vec4 p=world*vec4(local,1); gl_Position=vp*(shadowPass?shadow*p:p);
   texcoord=uv; nrm=mat3(world)*normal;
   wardrobeShadowCoord=(wardrobeLightVP*p).xyz*.5+.5;
   worldPosition=p.xyz;
@@ -171,10 +176,15 @@ class PalaceWorld {
     }
     return texture;
   }
-  async readTexture(name,sampler,surface=false) {
-    const response=await fetch(this.assetUrl(name));
-    if(!response.ok) throw Error(name+' ('+response.status+')');
-    const image=await createImageBitmap(await response.blob(),{imageOrientation:'flipY',premultiplyAlpha:'none',colorSpaceConversion:'none'});
+  // A texture's encoded bytes. Separate from decoding so downloads can run ahead of it.
+  readFile(name) {
+    return fetch(this.assetUrl(name)).then(response=>{
+      if(!response.ok) throw Error(name+' ('+response.status+')');
+      return response.blob();
+    });
+  }
+  async readTexture(name,sampler,surface=false,file=null) {
+    const image=await createImageBitmap(await (file||this.readFile(name)),{imageOrientation:'flipY',premultiplyAlpha:'none',colorSpaceConversion:'none'});
     let resized;
     try {
       if(surface && this.compactSurfaces && Math.max(image.width,image.height)>1024){
@@ -194,16 +204,16 @@ class PalaceWorld {
       this.highResolutionLighting={diffuse,additive,surface};
     } catch(e) { this.gl.deleteTexture(diffuse);if(additive)this.gl.deleteTexture(additive);throw e; }
   }
-  async load(base, idleLoopFrames, idleBlendFrames = 0, manifest = 'palace-web.json', environmentLoop = null) {
+  async load(base, idleLoopFrames, idleBlendFrames = 0, manifest = 'palace-web.json', environmentLoop = null, onScene = null) {
     this.base=base;
     const read=async (file, method) => {
       const response=await fetch(this.assetUrl(file)); if(!response.ok) throw Error(file+' ('+response.status+')');
       return response[method]();
     };
+    // Start a download now. It is awaited, and any error reported, where its result is used.
+    const early=pending=>{pending.catch(()=>{});return pending;};
     const scene=await read(manifest,'json');
     this.scene=scene;
-    const [bytes, motion]=await Promise.all([stageBytes(this.assetUrl('meshes.bin.gz')),stageBytes(this.assetUrl('cast.bin.gz'))]);
-    this.motion=new Float32Array(loginDecodeFrames(motion,scene.stride*4,scene.animationEncoding?.['cast.bin.gz']));
     const [start,end]=idleLoopFrames ?? scene.idleLoopFrames ?? [0,scene.click];
     if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>scene.click)
       throw Error('Invalid idle loop frames');
@@ -211,6 +221,16 @@ class PalaceWorld {
       throw Error('Invalid idle blend frames');
     this.idleLoop={start,end,blend:idleBlendFrames};
     this.environmentLoop=environmentLoop;this.environmentElapsed=0;
+    this.nextFrame=0;this.frameMix=0;
+    // The rest needs only the manifest, so every file starts downloading now rather than one
+    // after another. The player starts Merlin's files from here as well.
+    onScene?.(scene);
+    const geometry=early(Promise.all([stageBytes(this.assetUrl('meshes.bin.gz')),stageBytes(this.assetUrl('cast.bin.gz'))]));
+    const actorLight=scene.actorLight?early(read(scene.actorLight,'json')):null;
+    const effectTrack=scene.effects?early(read(scene.effects,'json')):null;
+    const emoteTrack=scene.effects?Promise.resolve({sprites:[],frames:[]}):early(read('emotes.json','json'));
+    const grassField=scene.grass?early(read(scene.grass,'json')):null;
+    const poseModels=scene.poseModels?early(stageBytes(this.assetUrl(scene.poseModels))):null;
     // Two pose transfers/decompressions run alongside the texture queue. Keep decoded memory bounded.
     const poseSlots=[Promise.resolve(),Promise.resolve()], poseLoads=new Map();
     for(const [i,pose] of (scene.poses||[]).entries()){
@@ -218,8 +238,26 @@ class PalaceWorld {
       pending.catch(()=>{}); // The ordered consumer below reports the original error.
       poseSlots[i%2]=pending;poseLoads.set(pose.file,pending);
     }
-    if(scene.poseModels){
-      const models=new Float32Array(await stageBytes(this.assetUrl(scene.poseModels)));
+    this.textures=new Map([['',this.uploadTexture(null)]]);
+    this.compactSurfaces=matchMedia('(pointer: coarse)').matches;
+    const surfaces=new Set(scene.materials.flatMap(m=>[m.texture,m.emissionMask]).filter(Boolean));
+    const texturesReady=early((async()=>{
+      const emotes=await emoteTrack;
+      const names=[...new Set(['diffuse-light.png','additive-light.png',scene.surfaceLighting?'surface-light.png':'',...surfaces,...emotes.sprites.map(s=>s.texture)].filter(Boolean))];
+      // Downloads run up to eight files ahead. Decoding stays four at a time to bound memory, especially on phones.
+      const files=[];let next=0;
+      const request=()=>{while(files.length<Math.min(names.length,next+8))files.push(early(this.readFile(names[files.length])));};
+      await Promise.all(Array.from({length:4},async()=>{
+        while(next<names.length){
+          const i=next++;request();
+          this.textures.set(names[i],await this.readTexture(names[i],undefined,surfaces.has(names[i]),files[i]));
+        }
+      }));
+    })());
+    const [bytes, motion]=await geometry;
+    this.motion=new Float32Array(loginDecodeFrames(motion,scene.stride*4,scene.animationEncoding?.['cast.bin.gz']));
+    if(poseModels){
+      const models=new Float32Array(await poseModels);
       if(models.length!==17*scene.poses.length*(scene.end+1))throw Error('Incomplete optimized renderer transforms');
       let offset=0;
       for(let frame=0;frame<=scene.end;frame++) for(const pose of scene.poses){
@@ -228,27 +266,24 @@ class PalaceWorld {
       }
     }
     loginBlendCast(this.motion,scene,this.idleLoop);
-    if(scene.actorLight)this.actorLightData=await read(scene.actorLight,'json');
-    const emotes=scene.effects?{sprites:[],frames:[]}:await read('emotes.json','json');
+    const tracks=new Map();
+    for(const o of scene.objects)if(o.track>=0)for(let i=0;i<Math.max(1,o.bones);i++)
+      tracks.set(o.track+1+i*16,{offset:o.track+1+i*16,visible:o.track});
+    this.castSampler=new LoginMatrixSampler(this.motion,scene.stride,[...tracks.values()]);
+    if(actorLight)this.actorLightData=await actorLight;
+    const emotes=await emoteTrack;
     this.emotes=emotes;
-    if(scene.effects)this.effects=new LoginSceneEffects(this,await read(scene.effects,'json'));
+    if(scene.effects){
+      this.effects=new LoginSceneEffects(this,await effectTrack);
+      // Fetch the opening's first effect pages while the textures are still downloading.
+      for(const layer of [this.effects,this.effects.detail,this.effects.highlights])layer?.prefetch(0);
+    }
     else if(emotes.frames.length!==scene.end+1)throw Error('Incomplete palace effect track');
-    this.textures=new Map([['',this.uploadTexture(null)]]);
-    this.compactSurfaces=matchMedia('(pointer: coarse)').matches;
-    const surfaces=new Set(scene.materials.flatMap(m=>[m.texture,m.emissionMask]).filter(Boolean));
-    const names=[...new Set(['diffuse-light.png','additive-light.png',scene.surfaceLighting?'surface-light.png':'',...surfaces,...emotes.sprites.map(s=>s.texture)].filter(Boolean))];
-    // Bound concurrent PNG decode memory, especially on phones.
-    let next=0;
-    const texturesReady=Promise.all(Array.from({length:4},async()=>{
-      while(next<names.length){
-        const name=names[next++];
-        this.textures.set(name,await this.readTexture(name,undefined,surfaces.has(name)));
-      }
-    }));
-    texturesReady.catch(()=>{});
-    if(scene.grass)this.grass=await LoginTerrainGrass.load(this,scene.grass,await read(scene.grass,'json'));
+    if(scene.grass)this.grass=await LoginTerrainGrass.load(this,scene.grass,await grassField);
     if(this.motion.length!==scene.stride*(scene.end+1)) throw Error('Incomplete cast animation');
     const gl=this.gl;
+    // Merlin may be uploading at the same time. Never attach these buffers to another vertex array.
+    gl.bindVertexArray(null);
     const vertex=gl.createBuffer(), index=gl.createBuffer();
     const vertexBytes = scene.meshes.reduce((size, m) => size + m.vertices * 40, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER,vertex); gl.bufferData(gl.ARRAY_BUFFER,vertexBytes,gl.STATIC_DRAW);
@@ -285,9 +320,11 @@ class PalaceWorld {
         for(let i=step;i<words.length;i++)words[i]^=words[i-step];
       }
       loginBlendPose(bytes,stride,this.idleLoop);
-      const buffer=gl.createBuffer(),vao=meshVAO(mesh.vertexOffset,buffer);
-      gl.bufferData(gl.ARRAY_BUFFER,pose.vertices*6,gl.DYNAMIC_DRAW);
-      o.pose={vao,buffer,bytes,values:new DataView(bytes),stride,lastFrame:-1,model:new Float32Array(16)};
+      const buffers=[gl.createBuffer(),gl.createBuffer()],vao=meshVAO(mesh.vertexOffset,buffers[0]);
+      for(const buffer of buffers){gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,pose.vertices*6,gl.DYNAMIC_DRAW);}
+      gl.enableVertexAttribArray(5);gl.vertexAttribPointer(5,3,gl.SHORT,true,6,0);
+      o.pose={vao,buffers,slots:[-1,-1],bytes,values:new DataView(bytes),stride,model:new Float32Array(16)};
+      gl.bindVertexArray(null); // The next pose waits for its download; leave nothing bound meanwhile.
     }
     gl.bindVertexArray(null);
     const spriteVertices=[];
@@ -415,6 +452,8 @@ class PalaceWorld {
   }
   draw(camera,stage,frame,elapsed) {
     const gl=this.gl, scene=this.scene, vp=mat4.mul(camera.proj,camera.view);
+    const next=this.nextFrame??frame,mix=this.frameMix||0;
+    const motion=this.castSampler.sample(frame,next,mix);
     const lights=camera.width>1920 && this.highResolutionLighting;
     const additive=lights?.additive || this.textures.get('additive-light.png');
     this.haze=additive;this.viewSize=[camera.width,camera.height];
@@ -454,28 +493,42 @@ class PalaceWorld {
       gl.uniform1i(u.shadowPass.loc,shadowPass);
       let lastObject=null,lastMaterial=null;
       for(const {o,mesh,m,i} of list){
-        const at=frame*scene.stride+o.track;
-        if(o.track>=0 && !this.motion[at])continue;
+        const at=o.track;
+        if(o.track>=0 && !motion[at])continue;
         if(lastObject!==o) {
           lastMaterial=null;
           const pose=o.pose;
           gl.bindVertexArray(pose?.vao||mesh.vao);gl.uniform1i(u.skinned.loc,o.bones>0);
+          gl.uniform1f(u.poseMix.loc,0);
           if(pose){
             const offset=frame*pose.stride;
-            if(pose.lastFrame!==frame){
-              gl.bindBuffer(gl.ARRAY_BUFFER,pose.buffer);
-              gl.bufferSubData(gl.ARRAY_BUFFER,0,new Uint8Array(pose.bytes,offset+24,pose.stride-24));pose.lastFrame=frame;
-            }
+            const blend=mix && this.motion[next*scene.stride+o.track]?mix:0,target=blend?next:frame;
+            // Reuse the previously uploaded next pose as the current pose. Only one new
+            // vertex stream is transferred on each source-frame advance.
+            const bindPose=(f,attribute,keep)=>{
+              let slot=pose.slots.indexOf(f);
+              if(slot<0){
+                slot=pose.slots[0]===keep?1:0;
+                gl.bindBuffer(gl.ARRAY_BUFFER,pose.buffers[slot]);
+                gl.bufferSubData(gl.ARRAY_BUFFER,0,new Uint8Array(pose.bytes,f*pose.stride+24,pose.stride-24));
+                pose.slots[slot]=f;
+              }else gl.bindBuffer(gl.ARRAY_BUFFER,pose.buffers[slot]);
+              gl.vertexAttribPointer(attribute,3,gl.SHORT,true,6,0);
+            };
+            bindPose(frame,0,target);bindPose(target,5,frame);
             const f=i=>pose.values.getFloat32(offset+i*4,true);
             gl.uniform3f(u.positionCenter.loc,f(0),f(1),f(2));gl.uniform3f(u.positionScale.loc,f(3),f(4),f(5));
+            const g=i=>pose.values.getFloat32(target*pose.stride+i*4,true);
+            gl.uniform3f(u.nextPositionCenter.loc,g(0),g(1),g(2));gl.uniform3f(u.nextPositionScale.loc,g(3),g(4),g(5));
+            gl.uniform1f(u.poseMix.loc,blend);
           }else{
             gl.uniform3f(u.positionCenter.loc,0,0,0);gl.uniform3f(u.positionScale.loc,1,1,1);
           }
           if(o.bones){
             gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,this.skin);
-            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,4*o.bones,1,gl.RGBA,gl.FLOAT,this.motion,at+1);
+            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,4*o.bones,1,gl.RGBA,gl.FLOAT,motion,at+1);
           }else{
-            let model=o.track<0?o.matrix:this.motion.subarray(at+1,at+17);
+            let model=o.track<0?o.matrix:motion.subarray(at+1,at+17);
             if(pose){
               // Unity's optimized BakeMesh positions already include the renderer's inherited scale.
               pose.model.set(model);model=pose.model;
@@ -538,9 +591,11 @@ class PalaceWorld {
       const p=this.emoteProgram,u=p.uniforms;gl.useProgram(p.p);
       gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
       gl.activeTexture(gl.TEXTURE0);gl.uniform1i(u.sprite.loc,0);gl.bindVertexArray(this.spriteVao);
-      for(const layer of layers){
+      for(const [index,layer] of layers.entries()){
         const sprite=this.emotes.sprites[layer.sprite];
-        gl.uniformMatrix4fv(u.mvp.loc,false,mat4.mul(vp,layer.world));gl.uniform4fv(u.color.loc,layer.color);
+        const other=this.emotes.frames[next]?.layers?.[index];
+        const model=mix&&other?.sprite===layer.sprite&&other.additive===layer.additive?loginMixMatrix(layer.world,other.world,mix):layer.world;
+        gl.uniformMatrix4fv(u.mvp.loc,false,mat4.mul(vp,model));gl.uniform4fv(u.color.loc,layer.color);
         gl.blendFunc(gl.SRC_ALPHA,layer.additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA);
         gl.bindTexture(gl.TEXTURE_2D,this.textures.get(sprite.texture));
         gl.drawArrays(gl.TRIANGLES,sprite.first,sprite.indices.length);

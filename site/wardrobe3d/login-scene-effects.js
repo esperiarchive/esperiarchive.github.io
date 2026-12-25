@@ -44,9 +44,24 @@ void main(){
   frag=vec4(ToSrgb(animatedHighlights?min(lit,vec3(1.)):lit),1.);
 }`;
 
+// Effect pages download this far ahead of playback, a few at a time per effect layer.
+const LOGIN_EFFECT_PREFETCH_SECONDS=4, LOGIN_EFFECT_DOWNLOADS=2;
+// A page upload holds the main thread for several milliseconds. Give each upload its own
+// animation frame, after that frame's drawing, so two pages never land in one frame.
+let loginUploadQueue=Promise.resolve();
+function loginUploadSlot(){
+  const slot=loginUploadQueue.then(()=>new Promise(resolve=>{
+    let done=false;const go=()=>{if(!done){done=true;setTimeout(resolve,0);}};
+    // Hidden pages and video export get no animation frames; don't hold their uploads.
+    requestAnimationFrame(go);setTimeout(go,50);
+  }));
+  loginUploadQueue=slot;return slot;
+}
+
 class LoginSceneEffects {
   constructor(world,data,ground=false){
     this.world=world;this.data=data;this.ground=ground;this.pages=new Map();this.gl=world.gl;
+    this.files=new Map();this.downloading=new Set();this.retained=null;
     const gl=this.gl;this.program=world.r.program('login-material-effects',TILE_VS,TILE_FS);
     this.vao=gl.createVertexArray();gl.bindVertexArray(this.vao);
     this.buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
@@ -82,22 +97,81 @@ class LoginSceneEffects {
   sourceFrame(frame){
     if(this.ground || !this.world.environmentLoop || frame>=this.world.scene.click)return frame;
     const {start,end}=this.loop,elapsed=this.world.environmentElapsed;
-    return elapsed<end?elapsed:start+(elapsed-end)%(end-start);
+    return Math.floor(elapsed<end?elapsed:start+(elapsed-end)%(end-start));
   }
-  async load(page){
-    const gl=this.gl, url=this.world.assetUrl(this.data.pages[page]), r=await fetch(url);
-    if(!r.ok)throw Error(url+' ('+r.status+')');
-    const bitmap=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none',imageOrientation:'none'});
+  sample(frame){
+    if(!this.ground && this.world.environmentLoop && frame<this.world.scene.click)
+      return loginFrameSample(this.world.environmentElapsed,this.loop);
+    return {frame,next:this.world.nextFrame??frame,mix:this.world.frameMix||0};
+  }
+  layersReady(frame){
+    return this.layers[frame].every(([groups])=>groups.every(([page])=>this.pages.get(page)?.gpu));
+  }
+  renderLayers(frame){
+    const sample=this.sample(frame),current=this.layers[sample.frame];
+    // An upcoming effect page may still be loading. Hold that effect's current
+    // sample at full strength; don't darken it or stall the rigs for interpolation.
+    if(!sample.mix || sample.frame===sample.next || !this.layersReady(sample.next))return current;
+    const weights=new Map();
+    for(const [layers,scale] of [[current,1-sample.mix],[this.layers[sample.next],sample.mix]])
+      for(const [groups,weight] of layers)weights.set(groups,(weights.get(groups)||0)+weight*scale);
+    return [...weights].filter(([,weight])=>weight>0);
+  }
+  // A page's encoded bytes, downloaded once. Kept while playback can return to the page.
+  file(page){
+    let entry=this.files.get(page);
+    if(!entry){
+      const url=this.world.assetUrl(this.data.pages[page]);
+      entry=fetch(url).then(r=>{if(!r.ok)throw Error(url+' ('+r.status+')');return r.blob();});
+      this.files.set(page,entry);
+      entry.catch(()=>{if(this.files.get(page)===entry)this.files.delete(page);});
+    }
+    return entry;
+  }
+  // Source frames in playback order from `frame`, wrapping like sample(). While waiting,
+  // the click ending's opening seconds follow, since the visitor may start it at any time.
+  upcomingFrames(frame,count){
+    const scene=this.world.scene,waiting=frame<scene.click,frames=[];
+    const from=!this.ground && this.world.environmentLoop && waiting?this.world.environmentElapsed:frame;
+    for(let k=0;k<count;k++)frames.push((waiting?loginFrameSample(from+k,this.loop):loginFrameSample(from+k,null,scene.end)).frame);
+    if(waiting)for(let k=0;k<count/2;k++)frames.push(Math.min(scene.click+k,scene.end));
+    return frames;
+  }
+  // Download pages seconds before they are drawn. Remote pages can take longer than the
+  // short decoding window below, which would otherwise pause the whole scene to wait.
+  prefetch(frame){
+    const order=[],ahead=new Set();
+    for(const f of this.upcomingFrames(frame,Math.round(this.world.scene.fps*LOGIN_EFFECT_PREFETCH_SECONDS)))
+      for(const [groups] of this.layers[f])for(const [page] of groups)if(!ahead.has(page)){ahead.add(page);order.push(page);}
+    if(!this.retained){
+      // The idle loop repeats, so its pages stay downloaded once fetched.
+      this.retained=new Set();
+      for(let f=this.loop.start;f<this.loop.end;f++)for(const [groups] of this.layers[f])for(const [page] of groups)this.retained.add(page);
+    }
+    for(const page of order){
+      if(this.downloading.size>=LOGIN_EFFECT_DOWNLOADS)break;
+      if(this.files.has(page))continue;
+      const entry=this.file(page);this.downloading.add(page);
+      entry.catch(()=>{}).finally(()=>this.downloading.delete(page));
+    }
+    for(const page of this.files.keys())if(!ahead.has(page)&&!this.retained.has(page)&&!this.pages.has(page))this.files.delete(page);
+  }
+  async load(page,wanted){
+    const gl=this.gl, blob=await this.file(page);
+    const bitmap=await createImageBitmap(blob,{colorSpaceConversion:'none',premultiplyAlpha:'none',imageOrientation:'none'});
     try {
+      await loginUploadSlot();
+      if(!wanted())return null;
       const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,gl.RGB,gl.UNSIGNED_BYTE,bitmap);
+      // RGBA uploads straight from the decoded bitmap; RGB first repacks every pixel on the main thread.
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
       for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
       return {tex,w:bitmap.width,h:bitmap.height};
     }finally{bitmap.close();}
   }
   prepare(frame){
-    const castFrame=frame;frame=this.sourceFrame(frame);
+    const castFrame=frame,sample=this.sample(frame);frame=sample.frame;
     const i=this.samples[frame], needed=new Set(),frames=this.data.frames;
     const upcoming=frames.slice(i,i+7);
     const lookaheadEnd=Math.max(frame,upcoming[upcoming.length-1][0]);
@@ -113,12 +187,14 @@ class LoginSceneEffects {
       upcoming.push(...frames.slice(next,next+7));
     }
     for(const [,groups] of upcoming)for(const [page] of groups)needed.add(page);
+    for(const f of [sample.frame,sample.next])for(const [groups] of this.layers[f])for(const [page] of groups)needed.add(page);
     const requests=[];
     for(const page of needed){
       let entry=this.pages.get(page);
       if(!entry){
         entry={};this.pages.set(page,entry);
-        entry.pending=this.load(page).then(gpu=>{
+        entry.pending=this.load(page,()=>this.pages.get(page)===entry).then(gpu=>{
+          if(!gpu)return;
           if(this.pages.get(page)!==entry){this.gl.deleteTexture(gpu.tex);return;}
           entry.gpu=gpu;this.world.invalidate?.();
         });
@@ -129,13 +205,14 @@ class LoginSceneEffects {
       if(entry.gpu)this.gl.deleteTexture(entry.gpu.tex);
       this.pages.delete(page);
     }
+    this.prefetch(castFrame);
     if(this.detail)requests.push(...this.detail.prepare(castFrame));
     if(this.highlights)requests.push(...this.highlights.prepare(castFrame));
     return requests;
   }
   ready(frame){
     const castFrame=frame;frame=this.sourceFrame(frame);
-    return this.layers[frame].every(([groups])=>groups.every(([page])=>this.pages.get(page)?.gpu)) &&
+    return this.layersReady(frame) &&
       (!this.detail || this.detail.ready(castFrame)) && (!this.highlights || this.highlights.ready(castFrame));
   }
   foreground(frame){
@@ -156,7 +233,7 @@ class LoginSceneEffects {
     return this.front.texture;
   }
   draw(frame){
-    const castFrame=frame;frame=this.sourceFrame(frame);
+    const castFrame=frame,layers=this.renderLayers(frame);
     const gl=this.gl, p=this.program,u=p.uniforms,d=this.data;
     gl.useProgram(p.p);gl.bindVertexArray(this.vao);gl.disable(gl.DEPTH_TEST);gl.depthMask(false);
     gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.activeTexture(gl.TEXTURE0);
@@ -168,7 +245,7 @@ class LoginSceneEffects {
     gl.uniform1i(u.detailMode.loc,d.viewport?1:d.detail?-1:0);
     gl.uniform1f(u.tile.loc,d.tile);gl.uniform1f(u.columns.loc,d.columns);
     gl.bindBuffer(gl.ARRAY_BUFFER,this.buffer);
-    for(const [groups,weight] of this.layers[frame]){
+    for(const [groups,weight] of layers){
       if(!weight)continue;
       gl.uniform1f(u.weight.loc,weight);
       for(const [page,cells] of groups){
@@ -235,14 +312,20 @@ class LoginTerrainGrass {
     grass.world=world;grass.start=field.start;
     grass.program=world.r.program('login-terrain-grass',GRASS_VS,GRASS_FS);
     const folder=path.slice(0,path.lastIndexOf('/')+1);
+    const textures=new Map();
+    const texture=name=>{
+      if(!textures.has(name)){
+        const pending=world.readTexture(folder+name,{srgb:true,wrapU:'Clamp',wrapV:'Clamp'});
+        pending.catch(()=>{}); // Reported where the patch awaits it.
+        textures.set(name,pending);
+      }
+      return textures.get(name);
+    };
+    // The patch textures download alongside the root positions.
+    for(const patch of field.patches){texture(patch.mask);texture(patch.palette);}
     const roots=gl.createBuffer(), bytes=await stageBytes(world.assetUrl(folder+'roots.bin.gz'));
     if(bytes.byteLength!==12*field.patches.reduce((n,p)=>n+p.count,0))throw Error('Incomplete login grass positions');
     gl.bindBuffer(gl.ARRAY_BUFFER,roots);gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.STATIC_DRAW);
-    const textures=new Map();
-    const texture=name=>{
-      if(!textures.has(name))textures.set(name,world.readTexture(folder+name,{srgb:true,wrapU:'Clamp',wrapV:'Clamp'}));
-      return textures.get(name);
-    };
     grass.patches=[];
     for(const patch of field.patches){
       const [mask,palette]=await Promise.all([texture(patch.mask),texture(patch.palette)]);

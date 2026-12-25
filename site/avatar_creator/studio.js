@@ -144,17 +144,19 @@
   }
   function embedInReader(){
     const main=document.querySelector('main'),intro=main.querySelector('.intro');
-    intro.querySelector('h1').textContent='Cosmetics';
-    intro.querySelector('p:last-child').textContent='Preview and combine cosmetics for Merlin.';
+    intro.firstElementChild.remove();
     intro.append(document.querySelector('.header-actions'));
     const bar=node('div','reader-use-bar');
     const nameLabel=node('label','','Look name'),name=node('input');name.id='reader-look-name';name.maxLength=80;name.placeholder='My Merlin';name.setAttribute('aria-label','Look name');nameLabel.append(name);
     const back=node('button');back.append(node('span','back-arrow','‹'),node('span','back-text','Back to reader'));back.setAttribute('aria-label','Back to reader');back.id='reader-back';back.type='button';back.onclick=()=>{if(!readerBusy)window.parent.postMessage({type:'tea-wardrobe-back',sessionId:readerSession},location.origin);};
     const use=node('button','primary','Save and apply');use.id='reader-use';use.type='button';use.disabled=true;use.onclick=useForMerlin;
-    // The actions wrap as one group, so a narrow frame never strands a single button.
     const status=node('p'),buttons=node('div','reader-use-actions');status.id='reader-save-status';status.setAttribute('role','status');buttons.append(back,use);bar.append(nameLabel,buttons,status);
-    const beta = node('button', '', '3D Beta');
-    beta.id = 'reader-beta'; beta.type = 'button'; beta.hidden = true;
+    // The 2D and 3D editors are two views of the wardrobe, so their switch sits by the character.
+    const editors = node('div', 'gender-switch'), flat = node('button', '', '2D'), beta = node('button', '', '3D Beta');
+    editors.id = 'reader-editors'; editors.hidden = true;
+    editors.setAttribute('role', 'group'); editors.setAttribute('aria-label', 'Wardrobe');
+    flat.type = beta.type = 'button';
+    flat.setAttribute('aria-pressed', 'true'); beta.setAttribute('aria-pressed', 'false');
     beta.onclick = () => {
       if (!state || !readerSession || readerBusy) return;
       const {rim, bloom, grade, hairFit, clothingFit} = lighting();
@@ -162,10 +164,20 @@
         presentation:{rim,bloom,grade,hairFit,clothingFit}}};
       window.parent.postMessage({type:'tea-wardrobe-switch', sessionId:readerSession, editor:'3d', seed}, location.origin);
     };
-    buttons.append(beta);
-    // One compact header row: title, look name and the reader actions.
-    intro.querySelector('.catalogue-stats').before(bar);
-    // The gender switch floats over the stage.
+    editors.append(flat, beta);
+    // The tabs double as the page title, above the character.
+    const tabs = node('nav', 'page-tabs'), pageTitle = node('h1'), here = node('button', '', 'Wardrobe'), profile = node('button', '', 'Profile');
+    tabs.setAttribute('aria-label', 'Cosmetics');
+    here.type = 'button'; here.setAttribute('aria-current', 'page');
+    profile.id = 'reader-profile'; profile.type = 'button';
+    profile.onclick = () => {
+      if (readerSession && !readerBusy) window.parent.postMessage({type:'tea-wardrobe-profile', sessionId:readerSession}, location.origin);
+    };
+    pageTitle.append(here); tabs.append(pageTitle, profile);
+    intro.append(tabs); document.querySelector('.workspace').prepend(intro);
+    $('poses').after(bar);
+    // The gender and editor switches float over the stage.
+    document.querySelector('.preview-top').append(editors);
     $('stage').prepend(document.querySelector('.preview-top'));
     const panel=document.querySelector('.wardrobe-panel');panel.id='wardrobe';panel.dataset.level='categories';
     const settings=node('section');settings.id='options';settings.setAttribute('aria-labelledby','options-title');
@@ -197,7 +209,8 @@
     document.querySelector('.results-heading>div').prepend(categories);
     W.bindHorizontalWheel($('categories'),matchMedia('(min-width: 761px)'));
     W.bindHorizontalWheel($('poses'));
-    W.placeItemDetail($('item-detail'),$('stage'),matchMedia('(max-width: 760px)'));
+    W.moveOnPhones($('item-detail'),$('stage'),matchMedia('(max-width: 760px)'));
+    W.moveOnPhones(editors,intro,matchMedia('(max-width: 760px)'));
     // Phones can hide the reader's bars and the look-name row; the stage keeps the way back.
     const expand=node('button','expand-toggle'),expandIcon=document.createElementNS(svg,'svg');expand.type='button';expand.setAttribute('aria-label','Stretch');expand.title='Stretch';
     expandIcon.setAttribute('viewBox','0 0 24 24');expandIcon.setAttribute('aria-hidden','true');expandIcon.append(document.createElementNS(svg,'path'));expand.append(expandIcon);$('stage').append(expand);
@@ -722,7 +735,7 @@
     }catch(error){$('reader-save-status').textContent=error.message;readerBusy=exporting=false;$('reader-back').disabled=$('random').disabled=false;$('reader-use').disabled=!current;}
   }
   function applyReaderInit(message){
-    $('reader-beta').hidden = !message.hasBeta;
+    $('reader-editors').hidden = !message.hasBeta;
     reportExpanded(setExpanded(message.expanded===true));
     if(message.sessionId===readerSession)return;
     readerSession=message.sessionId;readerBusy=exporting=false;$('reader-back').disabled=$('random').disabled=false;$('reader-save-status').textContent='';
